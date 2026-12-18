@@ -44,7 +44,62 @@ namespace CelesteAndroid
 		public static string GameDir(Context context) => Path.Combine(Files(context), "Celeste");
 		public static string PatchedDll(Context context) => Path.Combine(Files(context), "patched", "Celeste.dll");
 		public static string BackgroundPng(Context context) => Path.Combine(Files(context), "background.png");
-		public static string UserDir(Context context) => Path.Combine(Files(context), "userdata");
+
+		private static string LegacyUserDir(Context context) => Path.Combine(Files(context), "userdata");
+
+		/// <summary>
+		/// Carpeta de datos del usuario (saves, backups, settings). Va en Android/media/&lt;paquete&gt;
+		/// para que PortHub pueda leerla y sincronizarla con Steam Cloud; antes estaba en
+		/// files/userdata (privada) y se migra una vez a la carpeta nueva.
+		/// </summary>
+		public static string UserDir(Context context)
+		{
+			string? media = context.GetExternalMediaDirs()?.FirstOrDefault(f => f != null)?.AbsolutePath;
+			if (string.IsNullOrEmpty(media))
+			{
+				return LegacyUserDir(context);
+			}
+			string dir = media!;
+			MigrateLegacyUserDir(context, dir);
+			return dir;
+		}
+
+		private static void MigrateLegacyUserDir(Context context, string shared)
+		{
+			string legacy = LegacyUserDir(context);
+			string marker = Path.Combine(shared, "Celeste", ".migrated");
+			if (legacy == shared || !Directory.Exists(legacy) || File.Exists(marker))
+			{
+				return;
+			}
+			try
+			{
+				foreach (string sub in new[] { "Saves", "Backups" })
+				{
+					string from = Path.Combine(legacy, "Celeste", sub);
+					if (!Directory.Exists(from))
+					{
+						continue;
+					}
+					string to = Path.Combine(shared, "Celeste", sub);
+					Directory.CreateDirectory(to);
+					foreach (string file in Directory.GetFiles(from))
+					{
+						string dest = Path.Combine(to, Path.GetFileName(file));
+						if (!File.Exists(dest))
+						{
+							File.Copy(file, dest);
+						}
+					}
+				}
+				Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+				File.WriteAllText(marker, "");
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "No se pudieron migrar los saves: " + e.Message);
+			}
+		}
 
 		/// <summary>Assinatura do patch que gerou o Celeste.dll instalado (ver IsPatchCurrent).</summary>
 		public static string PatchStampPath(Context context) =>
