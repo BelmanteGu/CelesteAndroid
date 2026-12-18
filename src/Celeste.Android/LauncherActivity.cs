@@ -3,6 +3,8 @@ using System.Threading;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Util;
 using Android.Views;
@@ -159,15 +161,58 @@ namespace CelesteAndroid
 					.SetShortLabel("Settings")!
 					.SetLongLabel("Launcher settings")!
 					.SetIntent(intent)!;
-				int icon = Resources!.GetIdentifier("ic_celeste", "mipmap", PackageName);
-				if (icon != 0)
-					builder.SetIcon(Android.Graphics.Drawables.Icon.CreateWithResource(this, icon));
+				Android.Graphics.Drawables.Icon? shortcutIcon = BuildShortcutIcon();
+				if (shortcutIcon != null)
+				{
+					builder.SetIcon(shortcutIcon);
+				}
 				manager.SetDynamicShortcuts(new[] { builder.Build()! });
 			}
 			catch (Exception e)
 			{
 				Log.Warn(GameActivity.LogTag, "atalho Settings: " + e.Message);
 			}
+		}
+
+		/// <summary>
+		/// Icono del atajo "Settings" del toque largo. Resources.GetIdentifier devolvía 0 en algunas
+		/// builds y el atajo quedaba con el icono genérico de Android; dibujar el icono de la app
+		/// (la fresa) a un bitmap adaptativo evita depender de cómo se llame el recurso.
+		/// </summary>
+		private Android.Graphics.Drawables.Icon? BuildShortcutIcon()
+		{
+			try
+			{
+				Drawable? drawable = PackageManager?.GetApplicationIcon(PackageName);
+				if (drawable != null)
+				{
+					int size = Math.Max(Dp(108), 192);
+					Bitmap bitmap = Bitmap.CreateBitmap(size, size, Bitmap.Config.Argb8888!)!;
+					using (var canvas = new Canvas(bitmap))
+					{
+						drawable.SetBounds(0, 0, size, size);
+						drawable.Draw(canvas);
+					}
+					return Android.Graphics.Drawables.Icon.CreateWithAdaptiveBitmap(bitmap);
+				}
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "shortcut icon (app icon): " + e.Message);
+			}
+			try
+			{
+				int icon = Resources!.GetIdentifier("ic_celeste", "mipmap", PackageName);
+				if (icon == 0)
+					icon = Resources.GetIdentifier("ic_celeste", "mipmap", null);
+				if (icon != 0)
+					return Android.Graphics.Drawables.Icon.CreateWithResource(this, icon);
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "shortcut icon (resource): " + e.Message);
+			}
+			return null;
 		}
 
 		#region Importação
