@@ -8,19 +8,20 @@ using Microsoft.Xna.Framework.Input;
 namespace CelesteAndroid.Touch
 {
 	/// <summary>
-	/// On-screen pad: an analog stick that walks with the arrow keys plus Z (grab), X (dash),
-	/// C (jump), Escape (pause), Tab (journal) and R (retry) — the keys Celeste ships bound by default. One more
-/// button presses nothing: it opens the device's keyboard (see <see cref="ToggleKeyboard"/>), which is the only
-/// way to type on a phone; on several devices the system ignores SDL's request, so the Android host
-/// repeats it with forced flags (see HostConfig.SoftwareKeyboard). Presses are pushed
-	/// into SDL's queue and FNA turns them into <c>Keyboard.keys</c> at the start of the next tick
-	/// (see <see cref="SdlInput"/>).
+	/// On-screen pad: an analog stick that walks with the arrow keys plus grab, dash, jump,
+	/// pause, journal and retry — the keys Celeste ships bound by default, drawn with a
+	/// controller-style face (A jump, X dash, RT grab, RB retry) instead of keyboard letters.
+	/// One more button presses nothing: it opens the device's keyboard (see <see cref="ToggleKeyboard"/>),
+	/// which is the only way to type on a phone; on several devices the system ignores SDL's request,
+	/// so the Android host repeats it with forced flags (see HostConfig.SoftwareKeyboard). Presses
+	/// are pushed into SDL's queue and FNA turns them into <c>Keyboard.keys</c> at the start of the
+	/// next tick (see <see cref="SdlInput"/>).
 	///
-	/// It is drawn over the game image from the render path in Monocle/patch_Engine.cs and fades
-	/// out after a few seconds without touches, so a real controller still gets a clean screen —
-	/// except the pause button, which stays visible: someone playing with the touch pad alone has
-	/// no other way to open the menu. Positions and sizes come from <see cref="TouchLayoutSpec"/>
-	/// (the launcher has an editor for them).
+	/// It is drawn over the game image from the render path in Monocle/patch_Engine.cs, fades
+	/// out after a few seconds without touches, and disappears completely while a real gamepad
+	/// is connected (SDL_HasGamepad). Otherwise the pause button stays visible: someone playing
+	/// with the touch pad alone has no other way to open the menu. Positions and sizes come from
+	/// <see cref="TouchLayoutSpec"/> (the launcher has an editor for them).
 	/// </summary>
 	internal sealed class TouchControls
 	{
@@ -85,6 +86,8 @@ namespace CelesteAndroid.Touch
 		private bool keyboardDown;
 		private bool keyboardShown;
 		private long keyboardCheckMs;
+		private bool gamepadConnected;
+		private long gamepadCheckMs;
 
 		private Vector2 stickOrigin;
 		private Vector2 stick;
@@ -114,6 +117,16 @@ namespace CelesteAndroid.Touch
 			// O editor do launcher muda a posição dos controles: relê quando o host publica outro layout.
 			RefreshLayout();
 
+			long now = Environment.TickCount64;
+			RefreshGamepad(now);
+			if (gamepadConnected)
+			{
+				// Mando de verdade conectado: o pad virtual some por inteiro, inclusive a pausa.
+				ReleaseAllKeys();
+				VirtualTyping.Update(keyboardShown: false);
+				return;
+			}
+
 			PadLayout pad = new(
 				viewport,
 				graphicsDevice.PresentationParameters.BackBufferWidth,
@@ -128,7 +141,6 @@ namespace CelesteAndroid.Touch
 			EnsureResources(graphicsDevice);
 
 			int fingerCount = SdlInput.PollFingers(fingers);
-			long now = Environment.TickCount64;
 
 			// Com o teclado do aparelho aberto o pad não pode sumir: o botão que o fecha está nele.
 			// IsScreenKeyboardShown é uma chamada JNI no Android, então não vai em todo frame.
@@ -176,6 +188,35 @@ namespace CelesteAndroid.Touch
 			UpdateButtons();
 
 			Draw(graphicsDevice, pad, alpha);
+		}
+
+		/// <summary>
+		/// Detecta um controle físico conectado (SDL_HasGamepad) sem consultar o SDL a cada quadro.
+		/// Ao conectar solta as teclas do pad; ao desconectar o pad volta na hora.
+		/// </summary>
+		private void RefreshGamepad(long now)
+		{
+			if (now - gamepadCheckMs < 500)
+			{
+				return;
+			}
+			gamepadCheckMs = now;
+			bool connected = SdlInput.HasGamepad();
+			if (connected == gamepadConnected)
+			{
+				return;
+			}
+			gamepadConnected = connected;
+			if (connected)
+			{
+				grabCount = 0;
+				keyboardDown = false;
+				ReleaseAllKeys();
+			}
+			else
+			{
+				lastTouchMs = now;
+			}
 		}
 
 		private void RefreshLayout()
@@ -503,12 +544,12 @@ namespace CelesteAndroid.Touch
 					DrawCircle(spriteBatch, stickOrigin, stickRadius * 0.86f, Premul(18, 12, 34, (stickActive ? 0.34f : 0.22f) * alpha));
 					DrawCircle(spriteBatch, stickOrigin + stick, stickRadius * KnobRatio, Premul(255, 255, 255, (stickActive ? 0.55f : 0.30f) * alpha));
 
-					DrawButton(spriteBatch, layout, TouchControl.Jump, GlyphC, alpha);
-					DrawButton(spriteBatch, layout, TouchControl.Dash, GlyphX, alpha);
-					DrawButton(spriteBatch, layout, TouchControl.Grab, GlyphZ, alpha);
-					DrawButton(spriteBatch, layout, TouchControl.Journal, GlyphT, alpha);
-					DrawButton(spriteBatch, layout, TouchControl.Retry, GlyphR, alpha);
-					DrawButton(spriteBatch, layout, TouchControl.Keyboard, GlyphKeyboard, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Jump, LabelJump, 92, 216, 125, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Dash, LabelDash, 84, 166, 255, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Grab, LabelGrab, 255, 176, 80, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Journal, LabelJournal, 196, 170, 255, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Retry, LabelRetry, 242, 184, 216, alpha);
+					DrawButton(spriteBatch, layout, TouchControl.Keyboard, null, 210, 220, 235, alpha);
 				}
 
 				// Pausa: pequena, no canto, e sempre visível (ver PauseIdleAlpha).
@@ -530,17 +571,25 @@ namespace CelesteAndroid.Touch
 			}
 		}
 
-		private void DrawButton(SpriteBatch spriteBatch, PadLayout layout, TouchControl control, uint[] glyph, float alpha)
+		private void DrawButton(SpriteBatch spriteBatch, PadLayout layout, TouchControl control, uint[][]? glyphs, int red, int green, int blue, float alpha)
 		{
 			Vector2 center = layout.Center(control);
 			float radius = layout.Radius(control);
 			bool pressed = FindControl((Control)(int)control) >= 0;
-			Color ring = pressed ? Premul(242, 184, 216, 0.95f * alpha) : Premul(255, 255, 255, 0.45f * alpha);
-			Color fill = pressed ? Premul(242, 184, 216, 0.42f * alpha) : Premul(18, 12, 34, 0.42f * alpha);
-			Color ink = pressed ? Premul(18, 12, 34, 0.95f * alpha) : Premul(255, 255, 255, 0.88f * alpha);
+			Color ring = Premul(red, green, blue, (pressed ? 0.98f : 0.78f) * alpha);
+			Color fill = pressed ? Premul(red, green, blue, 0.48f * alpha) : Premul(18, 12, 34, 0.62f * alpha);
+			Color ink = pressed ? Premul(18, 12, 34, 0.95f * alpha) : Premul(255, 255, 255, 0.94f * alpha);
 			DrawCircle(spriteBatch, center, radius, ring);
-			DrawCircle(spriteBatch, center, radius * 0.86f, fill);
-			DrawGlyph(spriteBatch, glyph, center, radius * 0.95f, ink);
+			DrawCircle(spriteBatch, center, radius * 0.80f, fill);
+			if (glyphs == null)
+			{
+				DrawKeyboardIcon(spriteBatch, center, radius * 0.95f, ink);
+			}
+			else
+			{
+				float width = radius * (glyphs.Length > 1 ? 1.45f : 1.0f);
+				DrawGlyphs(spriteBatch, glyphs, center, width, ink);
+			}
 		}
 
 		private void DrawCircle(SpriteBatch spriteBatch, Vector2 center, float radius, Color color)
@@ -559,38 +608,77 @@ namespace CelesteAndroid.Touch
 			);
 		}
 
-		/// <summary>Letters are a 5x5 bitmap font, drawn as small squares (no content files needed).</summary>
-		private void DrawGlyph(SpriteBatch spriteBatch, uint[] glyph, Vector2 center, float size, Color color)
+		/// <summary>Gamepad-style glyphs: a 5x5 bitmap font drawn as small squares (no content files needed).</summary>
+		private void DrawGlyphs(SpriteBatch spriteBatch, uint[][] glyphs, Vector2 center, float width, Color color)
 		{
-			float cell = MathF.Max(1f, MathF.Round(size / 5f));
-			float half = cell * 2.5f;
-			float x0 = MathF.Round(center.X - half);
-			float y0 = MathF.Round(center.Y - half);
-			for (int y = 0; y < 5; y++)
+			int columns = glyphs.Length * 5 + (glyphs.Length - 1);
+			float cell = MathF.Max(1f, MathF.Round(width / columns));
+			float totalWidth = columns * cell;
+			float totalHeight = 5f * cell;
+			float x0 = MathF.Round(center.X - totalWidth / 2f);
+			float y0 = MathF.Round(center.Y - totalHeight / 2f);
+			for (int g = 0; g < glyphs.Length; g++)
 			{
-				uint row = glyph[y];
-				for (int x = 0; x < 5; x++)
+				uint[] glyph = glyphs[g];
+				float gx = x0 + g * 6f * cell;
+				for (int y = 0; y < 5; y++)
 				{
-					if ((row & (1u << (4 - x))) == 0)
+					uint row = glyph[y];
+					for (int x = 0; x < 5; x++)
 					{
-						continue;
+						if ((row & (1u << (4 - x))) == 0)
+						{
+							continue;
+						}
+						spriteBatch.Draw(
+							pixel!,
+							new Rectangle((int)(gx + x * cell), (int)(y0 + y * cell), (int)cell, (int)cell),
+							color
+						);
 					}
-					spriteBatch.Draw(
-						pixel!,
-						new Rectangle((int)(x0 + x * cell), (int)(y0 + y * cell), (int)cell, (int)cell),
-						color
-					);
 				}
 			}
 		}
 
-		private static readonly uint[] GlyphC = { 0b01111, 0b10000, 0b10000, 0b10000, 0b01111 };
+		/// <summary>Teclado de verdade: teclas em grade e barra de espaço (não parece um rosto).</summary>
+		private void DrawKeyboardIcon(SpriteBatch spriteBatch, Vector2 center, float size, Color color)
+		{
+			float key = MathF.Max(1f, MathF.Round(size * 0.17f));
+			float gap = MathF.Max(1f, MathF.Round(key * 0.35f));
+			float barHeight = MathF.Max(1f, MathF.Round(key * 0.60f));
+			float boardWidth = 3f * key + 2f * gap;
+			float boardHeight = 2f * key + 3f * gap + barHeight;
+			float x0 = MathF.Round(center.X - boardWidth / 2f);
+			float y0 = MathF.Round(center.Y - boardHeight / 2f);
+			for (int row = 0; row < 2; row++)
+			{
+				for (int col = 0; col < 3; col++)
+				{
+					spriteBatch.Draw(
+						pixel!,
+						new Rectangle((int)(x0 + col * (key + gap)), (int)(y0 + row * (key + gap)), (int)key, (int)key),
+						color);
+				}
+			}
+			spriteBatch.Draw(
+				pixel!,
+				new Rectangle((int)x0, (int)(y0 + 2f * (key + gap)), (int)boardWidth, (int)barHeight),
+				color);
+		}
+
+		private static readonly uint[] GlyphA = { 0b01110, 0b10001, 0b11111, 0b10001, 0b10001 };
+		private static readonly uint[] GlyphB = { 0b11110, 0b10001, 0b11110, 0b10001, 0b11110 };
 		private static readonly uint[] GlyphX = { 0b10001, 0b01010, 0b00100, 0b01010, 0b10001 };
-		private static readonly uint[] GlyphZ = { 0b11111, 0b00010, 0b00100, 0b01000, 0b11111 };
-		private static readonly uint[] GlyphT = { 0b11111, 0b00100, 0b00100, 0b00100, 0b00100 };
 		private static readonly uint[] GlyphR = { 0b11110, 0b10001, 0b11110, 0b10010, 0b10001 };
-		// Teclado: uma caixa com teclas e a barra de espaço.
-		private static readonly uint[] GlyphKeyboard = { 0b11111, 0b10101, 0b11111, 0b10001, 0b11111 };
+		private static readonly uint[] GlyphT = { 0b11111, 0b00100, 0b00100, 0b00100, 0b00100 };
+		// Livrinho/diário.
+		private static readonly uint[] GlyphJournal = { 0b11110, 0b10100, 0b11110, 0b10100, 0b11110 };
+
+		private static readonly uint[][] LabelJump = { GlyphA };
+		private static readonly uint[][] LabelDash = { GlyphX };
+		private static readonly uint[][] LabelGrab = { GlyphR, GlyphT };
+		private static readonly uint[][] LabelJournal = { GlyphJournal };
+		private static readonly uint[][] LabelRetry = { GlyphR, GlyphB };
 
 		private static Texture2D CreateCircleTexture(GraphicsDevice graphicsDevice, int size)
 		{

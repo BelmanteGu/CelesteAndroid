@@ -57,6 +57,10 @@ namespace CelesteAndroid.Touch
 		[DllImport(Library, EntryPoint = "SDL_GetTouchFingers", CallingConvention = CallingConvention.Cdecl)]
 		private static extern IntPtr SDL_GetTouchFingers(ulong touchId, out int count);
 
+		[DllImport(Library, EntryPoint = "SDL_HasGamepad", CallingConvention = CallingConvention.Cdecl)]
+		[return: MarshalAs(UnmanagedType.I1)]
+		private static extern bool SDL_HasGamepad();
+
 		[DllImport(Library, EntryPoint = "SDL_free", CallingConvention = CallingConvention.Cdecl)]
 		private static extern void SDL_free(IntPtr memory);
 
@@ -81,6 +85,22 @@ namespace CelesteAndroid.Touch
 		/// antes de SDL_StartTextInput, e é isso que o botão de teclado do pad significa.
 		/// </summary>
 		public static void EnableScreenKeyboard() => SDL_SetHint("SDL_ENABLE_SCREEN_KEYBOARD", "1");
+
+		/// <summary>
+		/// Há um controle/gamepad conectado? O pad virtual some enquanto houver um (o SDL
+		/// reconhece os mesmos controles que o FNA usa, inclusive os Bluetooth/USB).
+		/// </summary>
+		public static bool HasGamepad()
+		{
+			try
+			{
+				return SDL_HasGamepad();
+			}
+			catch (Exception)
+			{
+				return false;
+			}
+		}
 
 		/// <summary>Último erro do SDL (vazio quando não houve), para o log do pad.</summary>
 		public static string LastError()

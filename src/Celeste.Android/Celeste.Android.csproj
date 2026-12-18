@@ -6,8 +6,8 @@
 		<RootNamespace>CelesteAndroid</RootNamespace>
 		<ApplicationId>org.celesteandroid.celeste</ApplicationId>
 		<ApplicationTitle>Celeste</ApplicationTitle>
-		<ApplicationVersion>4</ApplicationVersion>
-		<ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
+		<ApplicationVersion>5</ApplicationVersion>
+		<ApplicationDisplayVersion>1.2.0</ApplicationDisplayVersion>
 		<RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
 		<!-- APK instalável via adb install mesmo em Debug (sem Fast Deployment). -->
 		<EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -25,6 +25,9 @@
 		<NoWarn>$(NoWarn);CS8618;CS8625;CS8766;CS1572;BG8A04;BG8A00;BG8403</NoWarn>
 	</PropertyGroup>
 	<PropertyGroup>
+		<!-- O patcher (MonoMod/Cecil) roda no aparelho e precisa dos assemblies de referência
+		     do .NET para resolver atributos como NullableAttribute/CompilerGeneratedAttribute. -->
+		<PatcherRefDir>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref/$(BundledNETCoreAppPackageVersion)/ref/net10.0/</PatcherRefDir>
 		<!-- Arte extraída dos arquivos do jogo do usuário por scripts/generate-game-art.ps1 (fora do git). -->
 		<GameArtDir>$(MSBuildThisFileDirectory)GameArt/</GameArtDir>
 		<!-- Ícone (todas as builds, se gerado) e arte do launcher/logo (-p:UseGameArt=false a remove: build público). -->
@@ -38,6 +41,21 @@
 	<ItemGroup>
 		<!-- Contrato com o jogo patcheado: compilado aqui dentro (não referenciado). -->
 		<Compile Include="$(RepoRoot)src/Shared/HostConfig.cs" Link="Shared/HostConfig.cs" />
+		<!-- O patcher (MonoMod/Cecil) roda no aparelho e precisa dos assemblies de referência
+		     do .NET para resolver atributos como NullableAttribute/CompilerGeneratedAttribute. -->
+		<AndroidAsset Include="$(PatcherRefDir)System.Runtime.dll" LogicalName="patcher/System.Runtime.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Collections.dll" LogicalName="patcher/System.Collections.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Console.dll" LogicalName="patcher/System.Console.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Runtime.InteropServices.dll" LogicalName="patcher/System.Runtime.InteropServices.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.ObjectModel.dll" LogicalName="patcher/System.ObjectModel.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.IO.FileSystem.DriveInfo.dll" LogicalName="patcher/System.IO.FileSystem.DriveInfo.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.ComponentModel.dll" LogicalName="patcher/System.ComponentModel.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Xml.ReaderWriter.dll" LogicalName="patcher/System.Xml.ReaderWriter.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.ComponentModel.TypeConverter.dll" LogicalName="patcher/System.ComponentModel.TypeConverter.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Text.RegularExpressions.dll" LogicalName="patcher/System.Text.RegularExpressions.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Threading.dll" LogicalName="patcher/System.Threading.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)System.Threading.Thread.dll" LogicalName="patcher/System.Threading.Thread.dll" />
+		<AndroidAsset Include="$(PatcherRefDir)netstandard.dll" LogicalName="patcher/netstandard.dll" />
 		<!-- Java do SDL3 (SDLActivity etc.), compilado no APK e com bindings C# para subclassificar. -->
 		<AndroidJavaSource Include="$(RepoRoot)external/SDL/android-project/app/src/main/java/org/libsdl/app/*.java" Bind="true" />
 		<TransformFile Include="Transforms/Metadata.xml" />
@@ -45,6 +63,8 @@
 		<!-- FMOD 1.10.14 (mesma versão dos .bank do jogo). Proprietário: fica fora do git. -->
 		<AndroidNativeLibrary Include="$(RepoRoot)fmod/libs/android-arm64/*.so" Abi="arm64-v8a" />
 		<AndroidLibrary Include="$(RepoRoot)fmod/libs/android-arm64/fmod.jar" Bind="true" />
+		<!-- Loader do driver Vulkan personalizado (AdrenoTools + hooks), ver Native/CMakeLists.txt. -->
+		<AndroidNativeLibrary Include="Native/prebuilt/arm64-v8a/*.so" Abi="arm64-v8a" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(HasGameIcon)' == 'true'">
 		<AndroidResource Include="$(GameArtDir)icon/res/**/*" Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" />

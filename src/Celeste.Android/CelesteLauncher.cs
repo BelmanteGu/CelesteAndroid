@@ -16,6 +16,52 @@ namespace CelesteAndroid
 	/// </summary>
 	public static class CelesteLauncher
 	{
+		private static Assembly? gameAssembly;
+		private static bool audioSuspended;
+
+		/// <summary>
+		/// Suspende el mixer de FMOD cuando la app pasa a segundo plano (Home, pantalla apagada,
+		/// otra app) y lo reanuda al volver. Sin esto FMOD sigue tocando la música aunque el
+		/// juego esté pausado por SDL. El sistema de FMOD vive dentro de Celeste.Audio (assembly
+		/// cargada en runtime), por eso la llamada se hace por reflexión.
+		/// </summary>
+		public static void SetAudioSuspended(bool suspend)
+		{
+			if (suspend == audioSuspended)
+			{
+				return;
+			}
+			try
+			{
+				object? studio = gameAssembly?.GetType("Celeste.Audio")
+					?.GetField("system", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+					?.GetValue(null);
+				if (studio == null)
+				{
+					return;
+				}
+				MethodInfo? getLowLevel = studio.GetType().GetMethod("getLowLevelSystem", BindingFlags.Instance | BindingFlags.Public);
+				if (getLowLevel == null)
+				{
+					return;
+				}
+				object?[] lowLevelArgs = { null };
+				getLowLevel.Invoke(studio, lowLevelArgs);
+				object? lowLevel = lowLevelArgs[0];
+				if (lowLevel == null)
+				{
+					return;
+				}
+				string method = suspend ? "mixerSuspend" : "mixerResume";
+				lowLevel.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.Public)?.Invoke(lowLevel, null);
+				audioSuspended = suspend;
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "Não foi possível " + (suspend ? "suspender" : "retomar") + " o áudio: " + e.Message);
+			}
+		}
+
 		public static void Run(Context context)
 		{
 			string gameDir = GameInstaller.GameDir(context);
@@ -30,7 +76,8 @@ namespace CelesteAndroid
 				GameInstaller.BackgroundPng(context),
 				touch,
 				LauncherPrefs.TouchLayout(context),
-				aspect
+				aspect,
+				LauncherPrefs.FpsLimit(context)
 			);
 			Log.Info(GameActivity.LogTag, $"Controles de toque: {(touch ? "ligados" : "desligados")}, widescreen: {(aspect > 0f ? aspect.ToString("0.000") : "desligado")}");
 
@@ -39,6 +86,7 @@ namespace CelesteAndroid
 			Environment.CurrentDirectory = gameDir;
 
 			Assembly celeste = AssemblyLoadContext.Default.LoadFromAssemblyPath(GameInstaller.PatchedDll(context));
+			gameAssembly = celeste;
 
 			// Engine.AssemblyDirectory vem de Assembly.Location, que não aponta para o jogo.
 			celeste.GetType("Monocle.Engine", throwOnError: true)!

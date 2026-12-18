@@ -38,6 +38,7 @@ namespace CelesteAndroid.Patcher
 
 			// Constantes de resolução → valores da tela em uso (o modo é escolhido em runtime).
 			WidescreenPass.Apply(modder.Module, log);
+			AudioTunePass.Apply(modder.Module, log);
 
 			// O Celeste.exe vem marcado como x86 (32BITREQUIRED); em ARM64/x64 isso impede o carregamento.
 			ModuleDefinition module = modder.Module;

@@ -27,7 +27,7 @@ namespace CelesteAndroid
 		MainLauncher = true,
 		Exported = true,
 		Theme = "@style/Theme.Celeste",
-		ScreenOrientation = ScreenOrientation.SensorLandscape,
+		ScreenOrientation = ScreenOrientation.Landscape,
 		LaunchMode = LaunchMode.SingleTop,
 		ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout
 			| ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation)]
@@ -40,6 +40,7 @@ namespace CelesteAndroid
 		private const int RequestZip = 2;
 		private const int RequestSaves = 3;
 		private const int RequestExportSaves = 4;
+		private const int RequestDriver = 5;
 
 		// Uma tentativa de refazer o patch por processo: se falhar, o erro fica na tela e o Play
 		// continua livre, em vez de refazer tudo a cada volta ao launcher.
@@ -52,6 +53,7 @@ namespace CelesteAndroid
 		protected override void OnCreate(Bundle? savedInstanceState)
 		{
 			base.OnCreate(savedInstanceState);
+			RequestedOrientation = ScreenOrientation.Landscape;
 			PublishShortcuts();
 			settingsRequested = Intent?.Action == ActionSettings;
 
@@ -181,6 +183,15 @@ namespace CelesteAndroid
 			StartActivityForResult(intent, RequestZip);
 		}
 
+		private void PickDriver()
+		{
+			var intent = new Intent(Intent.ActionOpenDocument);
+			intent.AddCategory(Intent.CategoryOpenable);
+			intent.SetType("*/*");
+			intent.PutExtra(Intent.ExtraMimeTypes, new[] { "application/zip", "application/x-zip-compressed", "application/octet-stream" });
+			StartActivityForResult(intent, RequestDriver);
+		}
+
 		protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
 		{
 			base.OnActivityResult(requestCode, resultCode, data);
@@ -195,6 +206,8 @@ namespace CelesteAndroid
 				RunJob(installer => $"Imported {installer.ImportSaves(uri)} save file(s)");
 			else if (requestCode == RequestExportSaves)
 				RunJob(installer => $"Exported {installer.ExportSaves(uri)} save file(s)");
+			else if (requestCode == RequestDriver)
+				RunJob(_ => $"Using {DriverStore.Import(this, uri).Name}");
 		}
 
 		/// <summary>Importação do jogo: cópia → patch → fundo. Ao terminar, a tela do Play aparece.</summary>
