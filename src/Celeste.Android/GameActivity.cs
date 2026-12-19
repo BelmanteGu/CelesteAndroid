@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.OS;
 using Android.Util;
@@ -21,7 +23,7 @@ namespace CelesteAndroid
 		Process = ":game",
 		Exported = false,
 		Theme = "@style/Theme.Celeste",
-		ScreenOrientation = ScreenOrientation.SensorLandscape,
+		ScreenOrientation = ScreenOrientation.Landscape,
 		LaunchMode = LaunchMode.SingleTask,
 		HardwareAccelerated = true,
 		ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout
@@ -35,6 +37,14 @@ namespace CelesteAndroid
 		// Ponte com o pad para o teclado do sistema (ver SoftwareKeyboard).
 		private SoftwareKeyboard? keyboard;
 
+		// Atajo del control: mantener Select/Back + Start durante 1 s vuelve al launcher.
+		private Handler? mainHandler;
+		private bool selectHeld;
+		private bool startHeld;
+		private bool comboPending;
+		private bool returning;
+		private int comboToken;
+
 		// O Java carrega SDL3 e FMOD (o FMOD precisa estar carregado antes do FMOD.init);
 		// FNA3D/FAudio são carregados pelo .NET via DllImport.
 		protected override string[] GetLibraries() => new[] { "SDL3", "fmod", "fmodstudio" };
@@ -42,6 +52,9 @@ namespace CelesteAndroid
 		protected override void OnCreate(Bundle? savedInstanceState)
 		{
 			base.OnCreate(savedInstanceState);
+			// Também ignora a trava de rotação em retrato do sistema durante o jogo.
+			RequestedOrientation = ScreenOrientation.Landscape;
+			ApplyRefreshRate(LauncherPrefs.FpsLimit(this));
 			// O FMOD no Android precisa do Context para o áudio e para ler arquivos.
 			Org.Fmod.FMOD.Init(this);
 
@@ -50,6 +63,37 @@ namespace CelesteAndroid
 			keyboard = new SoftwareKeyboard(this);
 			HostConfig.SoftwareKeyboard = keyboard.Set;
 			HostConfig.SoftwareKeyboardVisible = keyboard.IsShown;
+			mainHandler = new Handler(Looper.MainLooper!);
+
+			// El menú Options del juego cambia el límite de FPS: guarda la elección y ajusta la
+			// pantalla (120 FPS pide el modo de 120 Hz; 30/60 usan el de 60 Hz).
+			HostConfig.FpsLimitChanged = fps =>
+			{
+				LauncherPrefs.SetFpsLimit(ApplicationContext!, fps);
+				RunOnUiThread(() =>
+				{
+					if (!IsFinishing && !IsDestroyed)
+					{
+						ApplyRefreshRate(fps);
+					}
+				});
+			};
+		}
+
+		/// <summary>
+		/// Al minimizar (Home, recientes, pantalla apagada) SDL ya bloquea el loop del juego, pero
+		/// el mixer de FMOD sigue sonando; suspende el audio y lo reanuda al volver.
+		/// </summary>
+		protected override void OnPause()
+		{
+			base.OnPause();
+			CelesteLauncher.SetAudioSuspended(true);
+		}
+
+		protected override void OnResume()
+		{
+			base.OnResume();
+			CelesteLauncher.SetAudioSuspended(false);
 		}
 
 		/// <summary>
@@ -58,6 +102,16 @@ namespace CelesteAndroid
 		/// Activity. Alguns teclados Bluetooth já mandam Voltar no lugar do Esc. Nos dois casos, o
 		/// Esc vai direto para o SDL.
 		/// </summary>
+		/// <summary>
+		/// O FNA define SDL_ORIENTATIONS="LandscapeLeft LandscapeRight Portrait" por conta própria,
+		/// e o SDL traduz isso para USER_LANDSCAPE (que respeita a trava de retrato do sistema).
+		/// Ignoramos o pedido do SDL e pedimos sempre a paisagem fixa (SCREEN_ORIENTATION_LANDSCAPE).
+		/// </summary>
+		public override void SetOrientationBis(int width, int height, bool resizable, string? hint)
+		{
+			RequestedOrientation = ScreenOrientation.Landscape;
+		}
+
 		public override bool DispatchKeyEvent(KeyEvent? e)
 		{
 			if (e != null && (e.KeyCode == Keycode.Escape || IsKeyboardBack(e)))
@@ -72,7 +126,95 @@ namespace CelesteAndroid
 				}
 				return true;
 			}
+			if (e != null)
+			{
+				TrackReturnCombo(e);
+			}
 			return base.DispatchKeyEvent(e);
+		}
+
+		private static bool IsReturnSelect(KeyEvent e) =>
+			e.KeyCode == Keycode.Back || e.KeyCode == Keycode.ButtonSelect;
+
+		private static bool IsReturnStart(KeyEvent e) =>
+			e.KeyCode == Keycode.ButtonStart || e.KeyCode == Keycode.Menu;
+
+		/// <summary>
+		/// Atajo para volver al launcher (y a la configuración) con el control: mantener
+		/// Select/Back + Start durante 1 s. El botón Home de Android no llega a la app (lo
+		/// intercepta el sistema), por eso la combinación. Los botones siguen yendo al juego normalmente.
+		/// </summary>
+		private void TrackReturnCombo(KeyEvent e)
+		{
+			bool select = IsReturnSelect(e);
+			bool start = IsReturnStart(e);
+			if (!select && !start)
+			{
+				return;
+			}
+			if (e.Action == KeyEventActions.Down)
+			{
+				if (e.RepeatCount > 0)
+				{
+					return;
+				}
+				if (select)
+				{
+					selectHeld = true;
+				}
+				else
+				{
+					startHeld = true;
+				}
+				if (selectHeld && startHeld && !comboPending && !returning)
+				{
+					comboPending = true;
+					int token = ++comboToken;
+					mainHandler?.PostDelayed(() =>
+					{
+						if (token != comboToken)
+						{
+							return;
+						}
+						comboPending = false;
+						if (selectHeld && startHeld && !returning)
+						{
+							ReturnToLauncher();
+						}
+					}, 1000);
+				}
+			}
+			else if (e.Action == KeyEventActions.Up)
+			{
+				if (select)
+				{
+					selectHeld = false;
+				}
+				else
+				{
+					startHeld = false;
+				}
+				if (comboPending && !(selectHeld && startHeld))
+				{
+					comboPending = false;
+					comboToken++;
+				}
+			}
+		}
+
+		private void ReturnToLauncher()
+		{
+			if (returning || IsFinishing)
+			{
+				return;
+			}
+			returning = true;
+			Log.Info(LogTag, "Atalho do controle: voltando ao launcher");
+			var intent = new Intent(this, typeof(LauncherActivity));
+			intent.SetAction(LauncherActivity.ActionSettings);
+			intent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+			StartActivity(intent);
+			Finish();
 		}
 
 		private static bool IsKeyboardBack(KeyEvent e)
@@ -93,11 +235,86 @@ namespace CelesteAndroid
 				&& (e.Source & InputSourceType.Gamepad) != InputSourceType.Gamepad;
 		}
 
+		/// <summary>
+		/// Pide el modo de pantalla adecuado al límite de FPS: 120 FPS usa el modo más cercano a
+		/// 120 Hz; 30 y 60 FPS usan el de 60 Hz (Celeste es liviano y el panel a 120 Hz solo
+		/// gastaría más). Si no hay un modo correspondiente, queda el actual.
+		/// </summary>
+		private void ApplyRefreshRate(int fps)
+		{
+			try
+			{
+				Display? display = WindowManager?.DefaultDisplay;
+				Display.Mode[]? modes = display?.GetSupportedModes();
+				if (modes == null || modes.Length == 0)
+				{
+					return;
+				}
+				float target = fps >= 90 ? fps : 60f;
+				Display.Mode? best = null;
+				float bestDelta = float.MaxValue;
+				foreach (Display.Mode mode in modes)
+				{
+					float delta = Math.Abs(mode.RefreshRate - target);
+					if (delta < bestDelta)
+					{
+						bestDelta = delta;
+						best = mode;
+					}
+				}
+				if (best == null)
+				{
+					return;
+				}
+				WindowManagerLayoutParams? attrs = Window?.Attributes;
+				if (attrs != null && attrs.PreferredDisplayModeId != best.ModeId)
+				{
+					attrs.PreferredDisplayModeId = best.ModeId;
+					Window!.Attributes = attrs;
+					Log.Info(LogTag, $"Preferred display mode: {best.ModeId} ({best.RefreshRate:0.##} Hz) for {fps} FPS");
+				}
+			}
+			catch (Exception e)
+			{
+				Log.Warn(LogTag, "Couldn't request the display mode: " + e.Message);
+			}
+		}
+
+		private void UseCustomVulkanDriver()
+		{
+			VulkanDriver? custom = DriverStore.Current(this);
+			if (custom == null)
+			{
+				Log.Warn(LogTag, "Custom Vulkan driver selected but missing; using Android's driver.");
+				return;
+			}
+			string nativeDir = ApplicationInfo?.NativeLibraryDir ?? "";
+			string loader = Path.Combine(nativeDir, "libceleste_vk.so");
+			if (!File.Exists(loader))
+			{
+				Log.Warn(LogTag, "The custom Vulkan loader isn't in the APK; using Android's driver.");
+				return;
+			}
+			try
+			{
+				VulkanLoader.Configure(custom.Directory, custom.Library, nativeDir);
+				SDL3.SDL.SDL_SetHint("SDL_VULKAN_LIBRARY", loader);
+				Log.Info(LogTag, $"Custom Vulkan driver: {custom.Name} ({custom.Library})");
+			}
+			catch (Exception e)
+			{
+				Log.Warn(LogTag, "Couldn't configure the custom Vulkan driver: " + e.Message);
+			}
+		}
+
 		protected override void OnDestroy()
 		{
+			// Invalida el temporizador del atajo del control antes de que muera la Activity.
+			comboToken++;
 			// O AppContext vive mais que a Activity: sem isto, ele segura a Activity destruída.
 			HostConfig.SoftwareKeyboard = null;
 			HostConfig.SoftwareKeyboardVisible = null;
+			HostConfig.FpsLimitChanged = null;
 			Org.Fmod.FMOD.Close();
 			base.OnDestroy();
 			if (IsFinishing)
@@ -112,14 +329,23 @@ namespace CelesteAndroid
 			FNALoggerEXT.LogWarn = msg => Log.Warn(LogTag, msg);
 			FNALoggerEXT.LogError = msg => Log.Error(LogTag, msg);
 
-			// "OpenGL" força o driver GLES; o padrão é Vulkan (SDL_GPU).
+			// Driver gráfico:
+			//   "OpenGL" força o driver GLES; vazio deixa o FNA escolher (SDL_GPU → Vulkan).
+			//   "Custom" usa o pacote Vulkan importado pelo usuário (ex.: RADV Xclipse no S24 FE).
 			string? driver = Intent?.GetStringExtra(ExtraDriver);
-			if (!string.IsNullOrEmpty(driver))
-				SDL3.SDL.SDL_SetHint("FNA3D_FORCE_DRIVER", driver);
+			if (driver == LauncherPrefs.DriverOpenGL)
+			{
+				SDL3.SDL.SDL_SetHint("FNA3D_FORCE_DRIVER", LauncherPrefs.DriverOpenGL);
+			}
+			else if (driver == LauncherPrefs.DriverCustom)
+			{
+				UseCustomVulkanDriver();
+			}
 
-			// Só paisagem (issue #4). A janela do FNA é redimensionável, e sem esta dica o SDL pede
-			// FULL_USER ao Android, sobrescrevendo o SensorLandscape do manifesto.
-			SDL3.SDL.SDL_SetHint("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight");
+			// Só paisagem, mesmo com a rotação automática desligada ou travada em retrato
+			// (issues #4 e #8). Um único LandscapeLeft faz o SDL pedir SCREEN_ORIENTATION_LANDSCAPE
+			// (fixo); os dois lados viram USER_LANDSCAPE e voltam a respeitar a trava do sistema.
+			SDL3.SDL.SDL_SetHint("SDL_ORIENTATIONS", "LandscapeLeft");
 
 			// Cultura invariante (issue #2): alguns pontos do jogo leem/escrevem números com a
 			// cultura do sistema, e com o aparelho em árabe isso derruba o jogo na abertura. No PC o
@@ -128,6 +354,13 @@ namespace CelesteAndroid
 			CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 			CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 			CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+
+			// Fast CPU: SDLThread en los núcleos de rendimiento (A720/X4) y FMOD/audio/GC/binder en
+			// los pequeños (A520), para que no compitan por el núcleo del juego. Tiene que ser en este hilo.
+			if (LauncherPrefs.FastCpu(this))
+			{
+				CpuThreads.Start();
+			}
 
 			try
 			{

@@ -3,6 +3,8 @@ using System.Threading;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Util;
 using Android.Views;
@@ -27,7 +29,7 @@ namespace CelesteAndroid
 		MainLauncher = true,
 		Exported = true,
 		Theme = "@style/Theme.Celeste",
-		ScreenOrientation = ScreenOrientation.SensorLandscape,
+		ScreenOrientation = ScreenOrientation.Landscape,
 		LaunchMode = LaunchMode.SingleTop,
 		ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout
 			| ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation)]
@@ -40,6 +42,7 @@ namespace CelesteAndroid
 		private const int RequestZip = 2;
 		private const int RequestSaves = 3;
 		private const int RequestExportSaves = 4;
+		private const int RequestDriver = 5;
 
 		// Uma tentativa de refazer o patch por processo: se falhar, o erro fica na tela e o Play
 		// continua livre, em vez de refazer tudo a cada volta ao launcher.
@@ -52,6 +55,7 @@ namespace CelesteAndroid
 		protected override void OnCreate(Bundle? savedInstanceState)
 		{
 			base.OnCreate(savedInstanceState);
+			RequestedOrientation = ScreenOrientation.Landscape;
 			PublishShortcuts();
 			settingsRequested = Intent?.Action == ActionSettings;
 
@@ -157,15 +161,58 @@ namespace CelesteAndroid
 					.SetShortLabel("Settings")!
 					.SetLongLabel("Launcher settings")!
 					.SetIntent(intent)!;
-				int icon = Resources!.GetIdentifier("ic_celeste", "mipmap", PackageName);
-				if (icon != 0)
-					builder.SetIcon(Android.Graphics.Drawables.Icon.CreateWithResource(this, icon));
+				Android.Graphics.Drawables.Icon? shortcutIcon = BuildShortcutIcon();
+				if (shortcutIcon != null)
+				{
+					builder.SetIcon(shortcutIcon);
+				}
 				manager.SetDynamicShortcuts(new[] { builder.Build()! });
 			}
 			catch (Exception e)
 			{
 				Log.Warn(GameActivity.LogTag, "atalho Settings: " + e.Message);
 			}
+		}
+
+		/// <summary>
+		/// Icono del atajo "Settings" del toque largo. Resources.GetIdentifier devolvía 0 en algunas
+		/// builds y el atajo quedaba con el icono genérico de Android; dibujar el icono de la app
+		/// (la fresa) a un bitmap adaptativo evita depender de cómo se llame el recurso.
+		/// </summary>
+		private Android.Graphics.Drawables.Icon? BuildShortcutIcon()
+		{
+			try
+			{
+				Drawable? drawable = PackageManager?.GetApplicationIcon(PackageName);
+				if (drawable != null)
+				{
+					int size = Math.Max(Dp(108), 192);
+					Bitmap bitmap = Bitmap.CreateBitmap(size, size, Bitmap.Config.Argb8888!)!;
+					using (var canvas = new Canvas(bitmap))
+					{
+						drawable.SetBounds(0, 0, size, size);
+						drawable.Draw(canvas);
+					}
+					return Android.Graphics.Drawables.Icon.CreateWithAdaptiveBitmap(bitmap);
+				}
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "shortcut icon (app icon): " + e.Message);
+			}
+			try
+			{
+				int icon = Resources!.GetIdentifier("ic_celeste", "mipmap", PackageName);
+				if (icon == 0)
+					icon = Resources.GetIdentifier("ic_celeste", "mipmap", null);
+				if (icon != 0)
+					return Android.Graphics.Drawables.Icon.CreateWithResource(this, icon);
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "shortcut icon (resource): " + e.Message);
+			}
+			return null;
 		}
 
 		#region Importação
@@ -179,6 +226,15 @@ namespace CelesteAndroid
 			intent.SetType("*/*");
 			intent.PutExtra(Intent.ExtraMimeTypes, new[] { "application/zip", "application/x-zip-compressed" });
 			StartActivityForResult(intent, RequestZip);
+		}
+
+		private void PickDriver()
+		{
+			var intent = new Intent(Intent.ActionOpenDocument);
+			intent.AddCategory(Intent.CategoryOpenable);
+			intent.SetType("*/*");
+			intent.PutExtra(Intent.ExtraMimeTypes, new[] { "application/zip", "application/x-zip-compressed", "application/octet-stream" });
+			StartActivityForResult(intent, RequestDriver);
 		}
 
 		protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
@@ -195,6 +251,8 @@ namespace CelesteAndroid
 				RunJob(installer => $"Imported {installer.ImportSaves(uri)} save file(s)");
 			else if (requestCode == RequestExportSaves)
 				RunJob(installer => $"Exported {installer.ExportSaves(uri)} save file(s)");
+			else if (requestCode == RequestDriver)
+				RunJob(_ => $"Using {DriverStore.Import(this, uri).Name}");
 		}
 
 		/// <summary>Importação do jogo: cópia → patch → fundo. Ao terminar, a tela do Play aparece.</summary>
