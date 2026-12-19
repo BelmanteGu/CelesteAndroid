@@ -62,7 +62,7 @@ namespace CelesteAndroid
 			}
 		}
 
-		public static void Run(Context context)
+		public static void Run(Context context, int[]? fpsLimits = null)
 		{
 			string gameDir = GameInstaller.GameDir(context);
 			Log.Info(GameActivity.LogTag, $"Iniciando Celeste de {gameDir}");
@@ -77,7 +77,8 @@ namespace CelesteAndroid
 				touch,
 				LauncherPrefs.TouchLayout(context),
 				aspect,
-				LauncherPrefs.FpsLimit(context)
+				LauncherPrefs.FpsLimit(context),
+				fpsLimits
 			);
 			Log.Info(GameActivity.LogTag, $"Controles de toque: {(touch ? "ligados" : "desligados")}, widescreen: {(aspect > 0f ? aspect.ToString("0.000") : "desligado")}");
 

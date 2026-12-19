@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -44,6 +45,7 @@ namespace CelesteAndroid
 		private bool comboPending;
 		private bool returning;
 		private int comboToken;
+		private int[] supportedFps = { 30, 60 };
 
 		// O Java carrega SDL3 e FMOD (o FMOD precisa estar carregado antes do FMOD.init);
 		// FNA3D/FAudio são carregados pelo .NET via DllImport.
@@ -54,7 +56,14 @@ namespace CelesteAndroid
 			base.OnCreate(savedInstanceState);
 			// Também ignora a trava de rotação em retrato do sistema durante o jogo.
 			RequestedOrientation = ScreenOrientation.Landscape;
-			ApplyRefreshRate(LauncherPrefs.FpsLimit(this));
+			supportedFps = BuildSupportedFps();
+			Log.Info(LogTag, "FPS Limit options: " + string.Join(",", supportedFps));
+			int startFps = NormalizeFps(LauncherPrefs.FpsLimit(this), supportedFps);
+			if (startFps != LauncherPrefs.FpsLimit(this))
+			{
+				LauncherPrefs.SetFpsLimit(ApplicationContext!, startFps);
+			}
+			ApplyRefreshRate(startFps);
 			// O FMOD no Android precisa do Context para o áudio e para ler arquivos.
 			Org.Fmod.FMOD.Init(this);
 
@@ -65,16 +74,17 @@ namespace CelesteAndroid
 			HostConfig.SoftwareKeyboardVisible = keyboard.IsShown;
 			mainHandler = new Handler(Looper.MainLooper!);
 
-			// El menú Options del juego cambia el límite de FPS: guarda la elección y ajusta la
-			// pantalla (120 FPS pide el modo de 120 Hz; 30/60 usan el de 60 Hz).
+			// El menú Options del juego cambia el límite de FPS: valida contra los valores
+			// soportados por esta pantalla, guarda la elección y ajusta el modo de pantalla.
 			HostConfig.FpsLimitChanged = fps =>
 			{
-				LauncherPrefs.SetFpsLimit(ApplicationContext!, fps);
+				int normalized = NormalizeFps(fps, supportedFps);
+				LauncherPrefs.SetFpsLimit(ApplicationContext!, normalized);
 				RunOnUiThread(() =>
 				{
 					if (!IsFinishing && !IsDestroyed)
 					{
-						ApplyRefreshRate(fps);
+						ApplyRefreshRate(normalized);
 					}
 				});
 			};
@@ -236,9 +246,87 @@ namespace CelesteAndroid
 		}
 
 		/// <summary>
-		/// Pide el modo de pantalla adecuado al límite de FPS: 120 FPS usa el modo más cercano a
-		/// 120 Hz; 30 y 60 FPS usan el de 60 Hz (Celeste es liviano y el panel a 120 Hz solo
-		/// gastaría más). Si no hay un modo correspondiente, queda el actual.
+		/// Valores de FPS que ofrece Options &gt; Video: 30 y 60 siempre, y de 90 en adelante
+		/// saltos de 30 solo si la pantalla tiene un modo de refresco que coincide; el máximo
+		/// del panel se añade como última opción aunque no sea múltiplo de 30 (144, 165...).
+		/// </summary>
+		private int[] BuildSupportedFps()
+		{
+			var limits = new List<int> { 30, 60 };
+			try
+			{
+				Display.Mode[]? modes = WindowManager?.DefaultDisplay?.GetSupportedModes();
+				if (modes == null || modes.Length == 0)
+				{
+					return limits.ToArray();
+				}
+				float maxRefresh = 0f;
+				foreach (Display.Mode mode in modes)
+				{
+					maxRefresh = Math.Max(maxRefresh, mode.RefreshRate);
+				}
+				int maxFps = (int)Math.Round(maxRefresh);
+				for (int fps = 90; fps <= maxFps; fps += 30)
+				{
+					if (HasRefreshMode(modes, fps))
+					{
+						limits.Add(fps);
+					}
+				}
+				if (maxFps > 60 && maxFps % 30 != 0 && HasRefreshMode(modes, maxFps))
+				{
+					limits.Add(maxFps);
+				}
+				limits.Sort();
+			}
+			catch (Exception e)
+			{
+				Log.Warn(LogTag, "FPS limits: " + e.Message);
+			}
+			return limits.ToArray();
+		}
+
+		private static bool HasRefreshMode(Display.Mode[] modes, int fps)
+		{
+			float tolerance = Math.Max(2.0f, fps * 0.02f);
+			foreach (Display.Mode mode in modes)
+			{
+				if (Math.Abs(mode.RefreshRate - fps) <= tolerance)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static int NormalizeFps(int fps, int[] allowed)
+		{
+			if (allowed.Length == 0)
+			{
+				return 60;
+			}
+			int best = allowed[0];
+			int bestDelta = Math.Abs(best - fps);
+			foreach (int value in allowed)
+			{
+				if (value == fps)
+				{
+					return fps;
+				}
+				int delta = Math.Abs(value - fps);
+				if (delta < bestDelta)
+				{
+					best = value;
+					bestDelta = delta;
+				}
+			}
+			return best;
+		}
+
+		/// <summary>
+		/// Pide el modo de pantalla adecuado al límite de FPS: 30 y 60 usan el modo de 60 Hz
+		/// (Celeste es liviano y el panel a más Hz solo gastaría más); de 90 en adelante usa el
+		/// modo más cercano a esos FPS. Si no hay modo correspondiente, queda el actual.
 		/// </summary>
 		private void ApplyRefreshRate(int fps)
 		{
@@ -250,7 +338,7 @@ namespace CelesteAndroid
 				{
 					return;
 				}
-				float target = fps >= 90 ? fps : 60f;
+				float target = fps <= 60 ? 60f : fps;
 				Display.Mode? best = null;
 				float bestDelta = float.MaxValue;
 				foreach (Display.Mode mode in modes)
@@ -366,7 +454,7 @@ namespace CelesteAndroid
 			{
 				if (GameInstaller.IsInstalled(this))
 				{
-					CelesteLauncher.Run(this);
+					CelesteLauncher.Run(this, supportedFps);
 				}
 				else
 				{

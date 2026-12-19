@@ -4,14 +4,39 @@ using Monocle;
 namespace CelesteAndroid
 {
 	/// <summary>
-	/// Límite de FPS elegido en el menú Options de Celeste (30, 60 o 120; por defecto 60).
-	/// El valor queda en el host (SharedPreferences) y llega por HostConfig; al cambiarlo en el
-	/// menú se aplica al instante en FNA (TargetElapsedTime) y se avisa al host para guardarlo
-	/// y ajustar la pantalla.
+	/// Límite de FPS elegido en el menú Options de Celeste. Los valores disponibles los decide
+	/// el host según los modos de pantalla del dispositivo y llegan por HostConfig.FpsLimits.
+	/// El valor queda en SharedPreferences; al cambiarlo en el menú se aplica al instante en
+	/// FNA (TargetElapsedTime) y se avisa al host para guardarlo y ajustar la pantalla.
 	/// </summary>
 	public static class FpsLimit
 	{
-		public static int Normalize(int fps) => fps == 30 || fps == 120 ? fps : 60;
+		public static int[] Allowed => HostConfig.FpsLimits;
+
+		public static int Normalize(int fps)
+		{
+			int[] allowed = HostConfig.FpsLimits;
+			if (allowed.Length == 0)
+			{
+				return 60;
+			}
+			int best = allowed[0];
+			int bestDelta = Math.Abs(best - fps);
+			foreach (int value in allowed)
+			{
+				if (value == fps)
+				{
+					return fps;
+				}
+				int delta = Math.Abs(value - fps);
+				if (delta < bestDelta)
+				{
+					best = value;
+					bestDelta = delta;
+				}
+			}
+			return best;
+		}
 
 		public static int Current => Normalize(HostConfig.FpsLimit);
 

@@ -27,9 +27,10 @@ namespace Celeste
 		{
 			int current = FpsLimit.Current;
 			var option = new TextMenu.Option<int>("FPS Limit");
-			option.Add("30 FPS", 30, current == 30);
-			option.Add("60 FPS", 60, current == 60);
-			option.Add("120 FPS", 120, current == 120);
+			foreach (int fps in FpsLimit.Allowed)
+			{
+				option.Add($"{fps} FPS", fps, fps == current);
+			}
 			option.Change(FpsLimit.Change);
 
 			int audioIndex = FindAudioHeader(menu);

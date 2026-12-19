@@ -163,12 +163,15 @@ namespace CelesteAndroid
 		public static int FpsLimit(Context context)
 		{
 			int fps = GetVideo(context).GetInt(FpsLimitKey, 60);
-			return fps == 30 || fps == 120 ? fps : 60;
+			return fps >= 15 && fps <= 480 ? fps : 60;
 		}
 
 		public static void SetFpsLimit(Context context, int fps)
 		{
-			fps = fps == 30 || fps == 120 ? fps : 60;
+			if (fps < 15 || fps > 480)
+			{
+				fps = 60;
+			}
 			GetVideo(context).Edit()!.PutInt(FpsLimitKey, fps)!.Apply();
 		}
 	}
