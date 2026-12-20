@@ -143,53 +143,78 @@ namespace CelesteAndroid
 			canvas.DrawCircle(stick.X, stick.Y, stickRadius, dragging == Stick ? accent : ring);
 			canvas.DrawCircle(stick.X, stick.Y, stickRadius * 0.41f, fill);
 
-			DrawButton(canvas, Jump, "C");
-			DrawButton(canvas, Dash, "X");
-			DrawButton(canvas, Grab, "Z");
+			DrawButton(canvas, Jump, "A", Color.Rgb(92, 216, 125));
+			DrawButton(canvas, Dash, "X", Color.Rgb(84, 166, 255));
+			DrawButton(canvas, Grab, "RT", Color.Rgb(255, 176, 80));
 			DrawPause(canvas);
-			DrawButton(canvas, Journal, "T");
-			DrawButton(canvas, Retry, "R");
+			DrawButton(canvas, Journal, "≡", Color.Rgb(196, 170, 255));
+			DrawButton(canvas, Retry, "RB", Color.Rgb(242, 184, 216));
 			DrawKeyboard(canvas);
 		}
 
-		private void DrawButton(Canvas canvas, int index, string label)
+		private void DrawButton(Canvas canvas, int index, string label, Color accent)
 		{
 			Vector2Like center = Center(index);
 			float radius = Radius(index);
-			canvas.DrawCircle(center.X, center.Y, radius, dragging == index ? selected : fill);
+			bool active = dragging == index;
+			float stroke = MathF.Max(2f, radius * 0.16f);
+			ring.Color = accent;
+			ring.StrokeWidth = stroke;
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke / 2f), ring);
+			selected.Color = accent;
+			fill.Color = Color.Argb(210, 18, 12, 34);
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke), active ? selected : fill);
+			ink.Color = active ? Color.Argb(255, 18, 12, 34) : Color.Argb(245, 255, 255, 255);
 			// O texto acompanha o raio: os botões menores (pausa, T, R) não caberiam com um tamanho fixo.
-			ink.TextSize = radius * 1.1f;
+			ink.TextSize = radius * (label.Length > 1 ? 0.80f : 1.10f);
 			canvas.DrawText(label, center.X, center.Y - (ink.Descent() + ink.Ascent()) / 2f, ink);
 		}
 
-		/// <summary>Mesmo glifo do jogo (5x5 quadradinhos): o botão que abre o teclado do aparelho.</summary>
+		/// <summary>Teclado: grade 3x2 + barra de espaço (o glifo antigo parecia um rosto).</summary>
 		private void DrawKeyboard(Canvas canvas)
 		{
 			Vector2Like center = Center(Keyboard);
 			float radius = Radius(Keyboard);
-			canvas.DrawCircle(center.X, center.Y, radius, dragging == Keyboard ? selected : fill);
-			float cell = MathF.Max(1f, radius * 0.22f);
-			float x0 = center.X - cell * 2.5f;
-			float y0 = center.Y - cell * 2.5f;
-			for (int row = 0; row < 5; row++)
+			float stroke = MathF.Max(2f, radius * 0.16f);
+			ring.Color = Color.Rgb(210, 220, 235);
+			ring.StrokeWidth = stroke;
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke / 2f), ring);
+			fill.Color = Color.Argb(210, 18, 12, 34);
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke), fill);
+
+			ink.Color = Color.Argb(245, 255, 255, 255);
+			float key = MathF.Max(1f, radius * 0.18f);
+			float gap = MathF.Max(1f, radius * 0.08f);
+			float barHeight = MathF.Max(1f, radius * 0.14f);
+			float boardWidth = 3f * key + 2f * gap;
+			float boardHeight = 2f * key + 3f * gap + barHeight;
+			float x0 = center.X - boardWidth / 2f;
+			float y0 = center.Y - boardHeight / 2f;
+			for (int row = 0; row < 2; row++)
 			{
-				for (int col = 0; col < 5; col++)
+				for (int col = 0; col < 3; col++)
 				{
-					if ((GlyphKeyboard[row] & (1u << (4 - col))) != 0)
-					{
-						canvas.DrawRect(x0 + col * cell, y0 + row * cell, x0 + (col + 1) * cell, y0 + (row + 1) * cell, ink);
-					}
+					float x = x0 + col * (key + gap);
+					float y = y0 + row * (key + gap);
+					canvas.DrawRect(x, y, x + key, y + key, ink);
 				}
 			}
+			float barY = y0 + 2f * (key + gap);
+			canvas.DrawRect(x0, barY, x0 + boardWidth, barY + barHeight, ink);
 		}
-
-		private static readonly uint[] GlyphKeyboard = { 0b11111, 0b10101, 0b11111, 0b10001, 0b11111 };
 
 		private void DrawPause(Canvas canvas)
 		{
 			Vector2Like center = Center(Pause);
 			float radius = Radius(Pause);
-			canvas.DrawCircle(center.X, center.Y, radius, dragging == Pause ? selected : fill);
+			float stroke = MathF.Max(2f, radius * 0.16f);
+			ring.Color = Color.Rgb(242, 184, 216);
+			ring.StrokeWidth = stroke;
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke / 2f), ring);
+			selected.Color = Color.Rgb(242, 184, 216);
+			fill.Color = Color.Argb(210, 18, 12, 34);
+			canvas.DrawCircle(center.X, center.Y, MathF.Max(1f, radius - stroke), dragging == Pause ? selected : fill);
+			ink.Color = dragging == Pause ? Color.Argb(255, 18, 12, 34) : Color.Argb(245, 255, 255, 255);
 			float bar = radius * 0.20f;
 			canvas.DrawRect(center.X - bar * 1.7f, center.Y - bar * 1.8f, center.X - bar * 0.7f, center.Y + bar * 1.8f, ink);
 			canvas.DrawRect(center.X + bar * 0.7f, center.Y - bar * 1.8f, center.X + bar * 1.7f, center.Y + bar * 1.8f, ink);

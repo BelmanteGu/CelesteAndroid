@@ -9,5 +9,8 @@
 		android:theme="@style/Theme.Celeste" android:hasCode="true" android:isGame="true"
 		android:appCategory="game" android:allowBackup="true"
 		android:fullBackupContent="@xml/backup_rules"
-		android:dataExtractionRules="@xml/data_extraction_rules" />
+		android:dataExtractionRules="@xml/data_extraction_rules">
+		<!-- Permite simpleperf desde adb en builds Release (perfilado, sin root). -->
+		<profileable android:shell="true" />
+	</application>
 </manifest>

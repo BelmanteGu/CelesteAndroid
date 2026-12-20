@@ -28,6 +28,18 @@ namespace Monocle
 
 		private extern void orig_UpdateView();
 
+		private extern void orig_Initialize();
+
+		/// <summary>
+		/// Aplica el límite de FPS guardado (HostConfig) antes de que empiece el loop de FNA.
+		/// El menú Options puede cambiarlo después mediante <see cref="FpsLimit.Change"/>.
+		/// </summary>
+		private void Initialize()
+		{
+			orig_Initialize();
+			FpsLimit.Apply(HostConfig.FpsLimit);
+		}
+
 		/// <summary>
 		/// Widescreen (ver <see cref="Wide"/>): Engine.Width já é a largura da tela, e a matriz da
 		/// tela ganha o deslocamento que centraliza a interface de 1920 de largura. O que é desenhado

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace CelesteAndroid
@@ -16,6 +17,8 @@ namespace CelesteAndroid
 	/// </summary>
 	public static class HostConfig
 	{
+		/// <summary>Muda quando o patcher precisa refazer o Celeste.dll já instalado (audio tune).</summary>
+		public static string PatchRevision => "4";
 		public const string PlatformKey = "CelesteAndroid.Platform";
 		public const string PrefPathKey = "CelesteAndroid.PrefPath";
 		public const string BackgroundPathKey = "CelesteAndroid.BackgroundPath";
@@ -24,6 +27,9 @@ namespace CelesteAndroid
 		public const string SoftwareKeyboardKey = "CelesteAndroid.SoftwareKeyboard";
 		public const string SoftwareKeyboardVisibleKey = "CelesteAndroid.SoftwareKeyboardVisible";
 		public const string AspectRatioKey = "CelesteAndroid.AspectRatio";
+		public const string FpsLimitKey = "CelesteAndroid.FpsLimit";
+		public const string FpsLimitsKey = "CelesteAndroid.FpsLimits";
+		public const string FpsLimitChangedKey = "CelesteAndroid.FpsLimitChanged";
 
 		/// <summary>Lado do host: publica a configuração lida pelo jogo patcheado.</summary>
 		/// <param name="backgroundPath">Imagem das faixas laterais (opcional; o desktop não usa).</param>
@@ -39,9 +45,14 @@ namespace CelesteAndroid
 			string? backgroundPath = null,
 			bool touchControls = false,
 			string? touchLayout = null,
-			float aspectRatio = 0f
+			float aspectRatio = 0f,
+			int fpsLimit = 60,
+			int[]? fpsLimits = null
 		)
 		{
+			AppContext.SetData(FpsLimitKey, fpsLimit.ToString(CultureInfo.InvariantCulture));
+			var limits = fpsLimits != null && fpsLimits.Length > 0 ? fpsLimits : new[] { 30, 60, 120 };
+			AppContext.SetData(FpsLimitsKey, string.Join(",", limits));
 			AppContext.SetData(AspectRatioKey, aspectRatio.ToString(CultureInfo.InvariantCulture));
 			AppContext.SetData(PlatformKey, platform);
 			AppContext.SetData(PrefPathKey, prefPath);
@@ -94,6 +105,53 @@ namespace CelesteAndroid
 
 		/// <summary>Posições dos controles de toque; nulo/vazio = layout padrão.</summary>
 		public static string? TouchLayoutSetting => AppContext.GetData(TouchLayoutKey) as string;
+
+		/// <summary>Límite de FPS elegido en el menú del juego; por defecto 60.</summary>
+		public static int FpsLimit =>
+			int.TryParse(AppContext.GetData(FpsLimitKey) as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps)
+				? fps
+				: 60;
+
+		/// <summary>Valores de FPS que ofrece el menú en este dispositivo (según los modos de pantalla).</summary>
+		public static int[] FpsLimits
+		{
+			get
+			{
+				string? text = AppContext.GetData(FpsLimitsKey) as string;
+				var limits = new List<int>();
+				if (!string.IsNullOrEmpty(text))
+				{
+					foreach (string part in text!.Split(','))
+					{
+						if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps)
+							&& fps >= 15 && fps <= 480 && !limits.Contains(fps))
+						{
+							limits.Add(fps);
+						}
+					}
+				}
+				if (limits.Count == 0)
+				{
+					return new[] { 30, 60, 120 };
+				}
+				limits.Sort();
+				return limits.ToArray();
+			}
+		}
+
+		/// <summary>Actualiza el valor en memoria cuando el menú cambia el límite (para que al releer el menú muestre el correcto).</summary>
+		public static void SetFpsLimit(int fps) =>
+			AppContext.SetData(FpsLimitKey, fps.ToString(CultureInfo.InvariantCulture));
+
+		/// <summary>
+		/// Puente de vuelta al host cuando el jugador cambia el límite de FPS en el menú: el host
+		/// guarda la elección y ajusta la tasa de refresco de la pantalla (120 Hz para 120 FPS).
+		/// </summary>
+		public static Action<int>? FpsLimitChanged
+		{
+			get => AppContext.GetData(FpsLimitChangedKey) as Action<int>;
+			set => AppContext.SetData(FpsLimitChangedKey, value);
+		}
 
 		public static string PrefPath => AppContext.GetData(PrefPathKey) as string
 			?? throw new InvalidOperationException($"{PrefPathKey} não foi definido pelo host.");

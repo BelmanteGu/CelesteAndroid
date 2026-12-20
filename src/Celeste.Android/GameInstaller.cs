@@ -44,7 +44,62 @@ namespace CelesteAndroid
 		public static string GameDir(Context context) => Path.Combine(Files(context), "Celeste");
 		public static string PatchedDll(Context context) => Path.Combine(Files(context), "patched", "Celeste.dll");
 		public static string BackgroundPng(Context context) => Path.Combine(Files(context), "background.png");
-		public static string UserDir(Context context) => Path.Combine(Files(context), "userdata");
+
+		private static string LegacyUserDir(Context context) => Path.Combine(Files(context), "userdata");
+
+		/// <summary>
+		/// Carpeta de datos del usuario (saves, backups, settings). Va en Android/media/&lt;paquete&gt;
+		/// para que PortHub pueda leerla y sincronizarla con Steam Cloud; antes estaba en
+		/// files/userdata (privada) y se migra una vez a la carpeta nueva.
+		/// </summary>
+		public static string UserDir(Context context)
+		{
+			string? media = context.GetExternalMediaDirs()?.FirstOrDefault(f => f != null)?.AbsolutePath;
+			if (string.IsNullOrEmpty(media))
+			{
+				return LegacyUserDir(context);
+			}
+			string dir = media!;
+			MigrateLegacyUserDir(context, dir);
+			return dir;
+		}
+
+		private static void MigrateLegacyUserDir(Context context, string shared)
+		{
+			string legacy = LegacyUserDir(context);
+			string marker = Path.Combine(shared, "Celeste", ".migrated");
+			if (legacy == shared || !Directory.Exists(legacy) || File.Exists(marker))
+			{
+				return;
+			}
+			try
+			{
+				foreach (string sub in new[] { "Saves", "Backups" })
+				{
+					string from = Path.Combine(legacy, "Celeste", sub);
+					if (!Directory.Exists(from))
+					{
+						continue;
+					}
+					string to = Path.Combine(shared, "Celeste", sub);
+					Directory.CreateDirectory(to);
+					foreach (string file in Directory.GetFiles(from))
+					{
+						string dest = Path.Combine(to, Path.GetFileName(file));
+						if (!File.Exists(dest))
+						{
+							File.Copy(file, dest);
+						}
+					}
+				}
+				Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+				File.WriteAllText(marker, "");
+			}
+			catch (Exception e)
+			{
+				Log.Warn(GameActivity.LogTag, "No se pudieron migrar los saves: " + e.Message);
+			}
+		}
 
 		/// <summary>Assinatura do patch que gerou o Celeste.dll instalado (ver IsPatchCurrent).</summary>
 		public static string PatchStampPath(Context context) =>
@@ -172,17 +227,16 @@ namespace CelesteAndroid
 
 		/// <summary>
 		/// Saves do PC (ou de outro aparelho): uma pasta com os .celeste, ou a pasta do jogo com Saves/ dentro.
+		/// Procura também em subpastas (a pasta do jogo, steamapps/common, uma pasta acima): alguns
+		/// seletores de arquivo entregam a árvore com o Saves/ um ou mais níveis abaixo.
 		/// Os saves atuais vão para Backups/ antes de serem substituídos.
 		/// </summary>
 		public int ImportSaves(Uri treeUri)
 		{
 			progress("Looking for save files…", -1);
 			string rootId = DocumentsContract.GetTreeDocumentId(treeUri)!;
-			List<Doc> files = ListChildren(treeUri, rootId);
-			Doc? savesDir = files.FirstOrDefault(d => d.IsDir && d.Name.Equals("Saves", StringComparison.OrdinalIgnoreCase));
-			if (savesDir is Doc dir)
-				files = ListChildren(treeUri, dir.Id);
-			List<Doc> saves = files.Where(d => !d.IsDir && d.Name.EndsWith(".celeste", StringComparison.OrdinalIgnoreCase)).ToList();
+			var saves = new List<Doc>();
+			SearchSaves(treeUri, rootId, depth: 0, saves, new HashSet<string>(StringComparer.Ordinal));
 			if (saves.Count == 0)
 				throw new InstallException("No .celeste save files in that folder.");
 
@@ -200,6 +254,48 @@ namespace CelesteAndroid
 				input.CopyTo(output);
 			}
 			return saves.Count;
+		}
+
+		private void SearchSaves(Uri treeUri, string parentId, int depth, List<Doc> saves, HashSet<string> visited)
+		{
+			if (saves.Count > 0 || depth > 6 || visited.Count >= 512 || !visited.Add(parentId))
+				return;
+
+			List<Doc> children;
+			try
+			{
+				children = ListChildren(treeUri, parentId);
+			}
+			catch (Exception e)
+			{
+				if (depth == 0)
+					throw new InstallException("Couldn't read that folder: " + e.Message);
+				Log.Warn(GameActivity.LogTag, $"Saves: não deu para ler {parentId}: {e.Message}");
+				return;
+			}
+
+			foreach (Doc child in children)
+			{
+				if (!child.IsDir && child.Name.EndsWith(".celeste", StringComparison.OrdinalIgnoreCase)
+					&& !saves.Any(s => s.Name.Equals(child.Name, StringComparison.OrdinalIgnoreCase)))
+				{
+					saves.Add(child);
+				}
+			}
+			if (saves.Count > 0)
+				return;
+
+			// Saves/ primeiro (o caso normal), depois outras subpastas; evita varrer Content/ e ocultas.
+			foreach (Doc child in children
+				.Where(c => c.IsDir && !c.Name.StartsWith(".", StringComparison.Ordinal)
+					&& !c.Name.Equals("Content", StringComparison.OrdinalIgnoreCase))
+				.OrderByDescending(c => c.Name.Equals("Saves", StringComparison.OrdinalIgnoreCase))
+				.ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+			{
+				SearchSaves(treeUri, child.Id, depth + 1, saves, visited);
+				if (saves.Count > 0)
+					return;
+			}
 		}
 
 		/// <summary>
@@ -518,14 +614,28 @@ namespace CelesteAndroid
 				DocumentsContract.Document.ColumnSize,
 			};
 			using ICursor? cursor = context.ContentResolver!.Query(children, projection, null, null, null);
-			while (cursor != null && cursor.MoveToNext())
+			if (cursor == null)
+				return result;
+
+			// Pelo nome da coluna: alguns provedores devolvem a projeção em ordem diferente.
+			int idColumn = cursor.GetColumnIndex(DocumentsContract.Document.ColumnDocumentId);
+			int nameColumn = cursor.GetColumnIndex(DocumentsContract.Document.ColumnDisplayName);
+			int mimeColumn = cursor.GetColumnIndex(DocumentsContract.Document.ColumnMimeType);
+			int sizeColumn = cursor.GetColumnIndex(DocumentsContract.Document.ColumnSize);
+			if (idColumn < 0)
+				return result;
+
+			while (cursor.MoveToNext())
 			{
-				result.Add(new Doc(
-					cursor.GetString(0)!,
-					cursor.GetString(1) ?? "",
-					cursor.GetString(2) == DocumentsContract.Document.MimeTypeDir,
-					cursor.IsNull(3) ? -1 : cursor.GetLong(3)
-				));
+				string? id = cursor.IsNull(idColumn) ? null : cursor.GetString(idColumn);
+				if (string.IsNullOrEmpty(id))
+					continue;
+				string name = nameColumn >= 0 && !cursor.IsNull(nameColumn) ? cursor.GetString(nameColumn) ?? "" : "";
+				string? mime = mimeColumn >= 0 && !cursor.IsNull(mimeColumn) ? cursor.GetString(mimeColumn) : null;
+				bool isDir = string.Equals(mime, DocumentsContract.Document.MimeTypeDir, StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(mime, "resource/folder", StringComparison.OrdinalIgnoreCase);
+				long size = sizeColumn >= 0 && !cursor.IsNull(sizeColumn) ? cursor.GetLong(sizeColumn) : -1;
+				result.Add(new Doc(id, name, isDir, size));
 			}
 			return result;
 		}
