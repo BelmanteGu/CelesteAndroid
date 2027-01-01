@@ -38,32 +38,49 @@ namespace CelesteAndroid
 			close.Click += (_, _) => CloseOverlay();
 			header.AddView(close);
 			panel.AddView(header);
+			// Com o painel aberto, o foco do D-pad não pode ir para a tela de baixo.
+			SetUnderlyingFocusable(false);
 
 			var columns = new LinearLayout(this) { Orientation = Orientation.Horizontal };
 
 			var game = Column("Game");
 			driverValue = Toggle(game, "Graphics", ToggleDriver);
-			touchValue = Toggle(game, "Touch controls", ToggleTouch);
+			if (!IsTv)
+				touchValue = Toggle(game, "Touch controls", ToggleTouch);
 			wideValue = Toggle(game, "Widescreen", ToggleWidescreen);
-			directValue = Toggle(game, "Open game directly", () => LauncherPrefs.SetDirectStart(this, !LauncherPrefs.DirectStart(this)));
-			AddAction(game, "Edit touch layout", OpenTouchLayout);
+			if (!IsTv)
+				directValue = Toggle(game, "Open game directly", () => LauncherPrefs.SetDirectStart(this, !LauncherPrefs.DirectStart(this)));
+			if (!IsTv)
+				AddAction(game, "Edit touch layout", OpenTouchLayout);
 			columns.AddView(game, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
 			var files = Column("Saves & files");
-			AddAction(files, "Import saves", () => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestSaves));
-			AddAction(files, "Export saves", () => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestExportSaves));
-			AddAction(files, "Change game files", PickFolder);
-			AddAction(files, "Import game .zip", PickZip);
+			AddAction(files, "Import saves", ImportSavesAction);
+			AddAction(files, "Export saves", ExportSavesAction);
+			AddAction(files, "Change game files", ChooseGame);
+			if (!IsTv)
+				AddAction(files, "Import game .zip", PickZip);
 			columns.AddView(files, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { LeftMargin = Dp(28) });
 
 			panel.AddView(columns, Wrap(top: 14));
 
-			var hint = Label("With \"Open game directly\" on, long-press the app icon → Settings to come back here.", 10, Muted);
+			var hint = Label(IsTv
+				? "Game files and saves are copied from " + string.Join(" or ", GameInstaller.TransferDirs(this)) + " (saves: Saves folder)."
+				: "With \"Open game directly\" on, long-press the app icon → Settings to come back here.", 10, Muted);
 			panel.AddView(hint, Wrap(top: 12));
 
 			overlay = panel;
 			root.AddView(panel, Match());
 			RefreshSettings();
+			close.RequestFocus();
+		}
+
+		private void SetUnderlyingFocusable(bool focusable)
+		{
+			DescendantFocusability mode = focusable ? DescendantFocusability.AfterDescendants : DescendantFocusability.BlockDescendants;
+			pickScreen.DescendantFocusability = mode;
+			readyScreen.DescendantFocusability = mode;
+			channelBadge.Focusable = focusable;
 		}
 
 		private void CloseOverlay()
@@ -71,6 +88,7 @@ namespace CelesteAndroid
 			if (overlay != null && root != null)
 				root.RemoveView(overlay);
 			overlay = null;
+			SetUnderlyingFocusable(true);
 			driverValue = touchValue = wideValue = directValue = null;
 			RefreshState();
 		}
@@ -110,8 +128,9 @@ namespace CelesteAndroid
 			var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true };
 			row.SetGravity(GravityFlags.CenterVertical);
 			row.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
+			row.Focusable = true;
 			row.Background = new Android.Graphics.Drawables.RippleDrawable(
-				Android.Content.Res.ColorStateList.ValueOf(Color.Argb(50, 255, 255, 255)), Rounded(Glass, 6, Line), null);
+				Android.Content.Res.ColorStateList.ValueOf(Color.Argb(50, 255, 255, 255)), Glassy(), null);
 			row.AddView(Label(name, 13, Ink), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 			var value = Label("", 13, Ice);
 			row.AddView(value);

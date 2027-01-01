@@ -42,6 +42,7 @@ namespace CelesteAndroid
 		private TextView readyStatus = null!;
 		private View selectActions = null!;
 		private Button playButton = null!;
+		private Button selectButton = null!;
 		private View settingsChip = null!;
 		private TextView directChip = null!;
 		private View channelBadge = null!;
@@ -111,19 +112,33 @@ namespace CelesteAndroid
 
 			var steps = new LinearLayout(this) { Orientation = Orientation.Horizontal };
 			steps.AddView(StepChip("Steam → Celeste → Properties → Betas → fna"));
-			steps.AddView(StepChip("Copy the game folder to your phone"), Wrap(left: 10));
+			steps.AddView(StepChip(IsTv ? "Copy the game folder or .zip to the TV or a USB drive" : "Copy the game folder to your phone"), Wrap(left: 10));
 			pickScreen.AddView(steps, Wrap(top: 12));
 
 			var actions = new LinearLayout(this) { Orientation = Orientation.Vertical };
 			actions.SetGravity(GravityFlags.CenterHorizontal);
-			var select = BlockButton("Select game files", Red, RedDeep, OnRed, 15);
-			select.Click += (_, _) => PickFolder();
-			actions.AddView(select, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(46)));
-			var zip = Label("or import a .zip", 12, Muted);
-			zip.PaintFlags |= PaintFlags.UnderlineText;
-			zip.SetPadding(Dp(8), Dp(8), Dp(8), Dp(4));
-			zip.Click += (_, _) => PickZip();
-			actions.AddView(zip, Wrap(top: 4));
+			selectButton = BlockButton(IsTv ? "Import game files" : "Select game files", Red, RedDeep, OnRed, 15);
+			selectButton.Click += (_, _) => ChooseGame();
+			actions.AddView(selectButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(46)));
+			if (IsTv)
+			{
+				// Sem seletor de arquivos: mostra onde colocar o jogo (ver GameInstaller.TransferDirs).
+				string hint = GameInstaller.HasAllFilesAccess()
+					? "Put it in Download, on a USB drive, or in " + string.Join(" or ", GameInstaller.TransferDirs(this))
+					: "Put it in " + string.Join(" or ", GameInstaller.TransferDirs(this))
+						+ "\nFor Download and USB drives, run: " + GameInstaller.AllFilesCommand;
+				var where = Label(hint, 11, Muted);
+				where.Gravity = GravityFlags.CenterHorizontal;
+				actions.AddView(where, Wrap(top: 12));
+			}
+			else
+			{
+				var zip = Label("or import a .zip", 12, Muted);
+				zip.PaintFlags |= PaintFlags.UnderlineText;
+				zip.SetPadding(Dp(8), Dp(8), Dp(8), Dp(4));
+				zip.Click += (_, _) => PickZip();
+				actions.AddView(zip, Wrap(top: 4));
+			}
 			selectActions = actions;
 			pickScreen.AddView(actions, Wrap(top: 16));
 
@@ -172,9 +187,9 @@ namespace CelesteAndroid
 			var home = new LinearLayout(this) { Orientation = Orientation.Horizontal };
 			home.SetGravity(GravityFlags.CenterHorizontal);
 			var importPc = Chip("Import PC saves");
-			importPc.Click += (_, _) => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestSaves);
+			importPc.Click += (_, _) => ImportSavesAction();
 			var backup = Chip("Backup saves");
-			backup.Click += (_, _) => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestExportSaves);
+			backup.Click += (_, _) => ExportSavesAction();
 			var settings = Chip("Settings");
 			settings.Click += (_, _) => OpenSettings();
 			directChip = Chip("");
@@ -185,7 +200,8 @@ namespace CelesteAndroid
 			};
 			home.AddView(importPc);
 			home.AddView(backup, Wrap(left: 8));
-			home.AddView(directChip, Wrap(left: 8));
+			if (!IsTv)
+				home.AddView(directChip, Wrap(left: 8));
 			home.AddView(settings, Wrap(left: 8));
 			settingsChip = home;
 			readyScreen.AddView(home, Wrap(top: 22));
@@ -202,7 +218,7 @@ namespace CelesteAndroid
 			badge.SetGravity(GravityFlags.CenterVertical);
 			badge.SetPadding(Dp(5), Dp(5), Dp(12), Dp(5));
 			badge.Background = new RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(Color.Argb(60, 255, 140, 40)),
-				Rounded(Glass, 6, Line), null);
+				Glassy(), null);
 			var logo = new ImageView(this);
 			logo.SetImageResource(Resource.Drawable.channel_logo);
 			logo.Background = Rounded(Color.Black, 4);
@@ -273,6 +289,8 @@ namespace CelesteAndroid
 				? new GradientDrawable(GradientDrawable.Orientation.TopBottom!, new int[] { Color.Argb(25, 18, 12, 34), Color.Argb(90, 18, 12, 34), Color.Argb(215, 18, 12, 34) })
 				: new GradientDrawable(GradientDrawable.Orientation.TopBottom!, new int[] { Color.Argb(140, 18, 12, 34), Color.Argb(225, 18, 12, 34) });
 
+			(installed ? playButton : selectButton).RequestFocus();
+
 			if (animate)
 			{
 				show.Alpha = 0f;
@@ -290,9 +308,16 @@ namespace CelesteAndroid
 			playButton.Enabled = !busy;
 			playButton.Alpha = busy ? 0.45f : 1f;
 			settingsChip.Visibility = busy ? ViewStates.Invisible : ViewStates.Visible;
+			channelBadge.Focusable = !busy; // senão o OK, durante a importação, abriria o link do canal
 			directChip.Text = "Start directly: " + (LauncherPrefs.DirectStart(this) ? "On" : "Off");
 			directChip.SetTextColor(LauncherPrefs.DirectStart(this) ? Ice : Muted);
 			RefreshSettings();
+
+			// Ao ocupar, o botão principal perde o foco e o Android o entrega ao primeiro focável (o link do
+			// canal). Quando termina, o foco volta para o botão principal, para o OK não abrir o link.
+			View? focused = root.FindFocus();
+			if (!busy && overlay == null && (focused == null || focused == channelBadge))
+				(GameInstaller.IsInstalled(this) ? playButton : selectButton).RequestFocus();
 		}
 
 		private void SetStatus(string? text, bool error)
@@ -363,9 +388,14 @@ namespace CelesteAndroid
 			button.SetPadding(Dp(26), 0, Dp(26), 0);
 			button.Elevation = Dp(4);
 
-			var layers = new LayerDrawable(new Drawable[] { Rounded(edge, 6), Rounded(face, 6) });
-			layers.SetLayerInset(1, 0, 0, 0, Dp(4));
-			button.Background = new RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(Color.Argb(70, 255, 255, 255)), layers, null);
+			LayerDrawable Layers(bool focused)
+			{
+				var layers = new LayerDrawable(new Drawable[] { Rounded(edge, 6), focused ? Rounded(face, 6, Color.White, 3) : Rounded(face, 6) });
+				layers.SetLayerInset(1, 0, 0, 0, Dp(4));
+				return layers;
+			}
+			button.Background = new RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(Color.Argb(70, 255, 255, 255)),
+				WithFocus(Layers(false), Layers(true)), null);
 			return button;
 		}
 
@@ -374,8 +404,9 @@ namespace CelesteAndroid
 			var chip = Label(text, 11, Muted);
 			chip.SetPadding(Dp(12), Dp(8), Dp(12), Dp(8));
 			chip.Background = new RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(Color.Argb(50, 255, 255, 255)),
-				Rounded(Glass, 6, Line), null);
+				Glassy(), null);
 			chip.Clickable = true;
+			chip.Focusable = true;
 			return chip;
 		}
 
@@ -387,15 +418,28 @@ namespace CelesteAndroid
 			return chip;
 		}
 
-		private GradientDrawable Rounded(Color color, float radiusDp, Color? stroke = null)
+		private GradientDrawable Rounded(Color color, float radiusDp, Color? stroke = null, float strokeDp = 1)
 		{
 			var shape = new GradientDrawable();
 			shape.SetColor(color);
 			shape.SetCornerRadius(Dp(radiusDp));
 			if (stroke is Color s)
-				shape.SetStroke(Math.Max(1, Dp(1)), s);
+				shape.SetStroke(Math.Max(1, Dp(strokeDp)), s);
 			return shape;
 		}
+
+		/// <summary>Fundo que muda com o foco do D-pad (controle remoto / gamepad).</summary>
+		private static Drawable WithFocus(Drawable normal, Drawable focused)
+		{
+			var states = new StateListDrawable();
+			states.AddState(new[] { Android.Resource.Attribute.StateFocused }, focused);
+			states.AddState(Array.Empty<int>(), normal);
+			return states;
+		}
+
+		/// <summary>Fundo padrão dos chips e linhas: vidro escuro, com contorno destacado quando focado.</summary>
+		private Drawable Glassy() =>
+			WithFocus(Rounded(Glass, 6, Line), Rounded(Color.Argb(210, 44, 34, 78), 6, Ice, 3));
 
 		private static FrameLayout.LayoutParams Match() =>
 			new(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);

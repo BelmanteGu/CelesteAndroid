@@ -102,6 +102,159 @@ namespace CelesteAndroid
 		public static bool HasEmbeddedGame(Context context) =>
 			context.Assets!.List(GameAssetsRoot)?.Contains("Celeste.exe") == true;
 
+		#region Importação sem seletor de arquivos (TV)
+
+		// A Google TV não traz um seletor de arquivos: o ACTION_OPEN_DOCUMENT_* resolve para um stub
+		// que só mostra um aviso. O jogo e os saves vão e vêm por pastas do próprio app no armazenamento
+		// externo (sem permissão) ou, com "All files access", pela pasta Download e por pendrives.
+
+		private const string SavesFolder = "Saves";
+
+		/// <summary>Pastas do app em cada volume (interno e pendrives), criadas se preciso.</summary>
+		public static string[] TransferDirs(Context context) =>
+			(context.GetExternalFilesDirs(null) ?? Array.Empty<Java.IO.File>())
+				.Where(d => d != null)
+				.Select(d => d.AbsolutePath)
+				.ToArray();
+
+		public const string AllFilesCommand = "adb shell appops set org.celesteandroid.celeste MANAGE_EXTERNAL_STORAGE allow";
+
+		/// <summary>
+		/// "All files access": a TV não tem a tela para concedê-lo, então vem por adb (AllFilesCommand).
+		/// Com ele o app também olha a pasta Download e os pendrives (/storage/*).
+		/// </summary>
+		public static bool HasAllFilesAccess() => OperatingSystem.IsAndroidVersionAtLeast(30) && Android.OS.Environment.IsExternalStorageManager;
+
+		/// <summary>Onde procurar o jogo: as pastas do app e, com acesso total, Download e os pendrives.</summary>
+		private static IEnumerable<string> SearchRoots(Context context)
+		{
+			IEnumerable<string> shared = !HasAllFilesAccess()
+				? Enumerable.Empty<string>()
+				: new[] { "/sdcard/Download", "/sdcard" }
+					.Concat(Safe(() => Directory.GetDirectories("/storage"))
+						.Where(d => Path.GetFileName(d) is not ("emulated" or "self" or "sdcard0")));
+			return TransferDirs(context).Concat(shared).Where(Directory.Exists);
+		}
+
+		private static T[] Safe<T>(Func<T[]> list)
+		{
+			try
+			{
+				return list();
+			}
+			catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+			{
+				return Array.Empty<T>();
+			}
+		}
+
+		/// <summary>Procura o jogo (pasta com Celeste.exe + Content, ou um .zip) nas pastas de transferência.</summary>
+		private static (string path, bool isZip)? FindLocalGame(Context context)
+		{
+			foreach (string dir in SearchRoots(context))
+			{
+				string? folder = FindGameFolder(dir, depth: 2);
+				if (folder != null)
+					return (folder, false);
+				string? zip = Safe(() => Directory.GetFiles(dir, "*.zip")).FirstOrDefault(IsGameZip);
+				if (zip != null)
+					return (zip, true);
+			}
+			return null;
+		}
+
+		/// <summary>Só considera o .zip que tem o Celeste.exe dentro (a pasta Download tem outros).</summary>
+		private static bool IsGameZip(string path)
+		{
+			try
+			{
+				using ZipArchive zip = ZipFile.OpenRead(path);
+				return zip.Entries.Any(e => e.Name.Equals("Celeste.exe", StringComparison.OrdinalIgnoreCase));
+			}
+			catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+			{
+				return false;
+			}
+		}
+
+		private static string? FindGameFolder(string dir, int depth)
+		{
+			if (File.Exists(Path.Combine(dir, "Celeste.exe")) && Directory.Exists(Path.Combine(dir, "Content")))
+				return dir;
+			if (depth == 0)
+				return null;
+			// "Android" guarda os dados dos apps (e o acesso é negado).
+			return Safe(() => Directory.GetDirectories(dir))
+				.Where(d => Path.GetFileName(d) != "Android")
+				.Select(d => FindGameFolder(d, depth - 1))
+				.FirstOrDefault(d => d != null);
+		}
+
+		/// <summary>Importa o jogo que estiver nas pastas de transferência.</summary>
+		public void ImportLocalGame()
+		{
+			progress("Looking for Celeste…", -1);
+			(string path, bool isZip)? found = FindLocalGame(context);
+			if (found is not var (path, isZip))
+			{
+				throw new InstallException("Celeste not found. Copy the game folder (FNA version) or its .zip to "
+					+ string.Join(" or ", TransferDirs(context)) + (HasAllFilesAccess() ? " (or Download, or a USB drive)" : "")
+					+ ", then try again.");
+			}
+			if (isZip)
+			{
+				using FileStream stream = File.OpenRead(path);
+				ImportZip(stream);
+				return;
+			}
+			CheckFnaBuild(File.Exists(Path.Combine(path, "FNA.dll")));
+			var files = new List<string> { "Celeste.exe" };
+			CollectLocal(Path.Combine(path, "Content"), "Content", files);
+			EnsureFreeSpace(files.Sum(f => new FileInfo(Path.Combine(path, f)).Length));
+			CopyAll(files.Select(f =>
+			{
+				string full = Path.Combine(path, f);
+				return (f, new FileInfo(full).Length, (Func<Stream>)(() => File.OpenRead(full)));
+			}));
+		}
+
+		private static void CollectLocal(string dir, string relative, List<string> files)
+		{
+			files.AddRange(Directory.EnumerateFiles(dir).Select(f => relative + "/" + Path.GetFileName(f)));
+			foreach (string sub in Directory.EnumerateDirectories(dir))
+				CollectLocal(sub, relative + "/" + Path.GetFileName(sub), files);
+		}
+
+		/// <summary>Saves do PC: .celeste em "Saves" (ou na raiz) das pastas de transferência.</summary>
+		public int ImportLocalSaves()
+		{
+			progress("Looking for save files…", -1);
+			string[] saves = SearchRoots(context)
+				.SelectMany(d => new[] { Path.Combine(d, SavesFolder), d })
+				.Where(Directory.Exists)
+				.SelectMany(d => Directory.EnumerateFiles(d, "*.celeste"))
+				.ToArray();
+			return InstallSaves(saves.Select(f => (Path.GetFileName(f), (Func<Stream>)(() => File.OpenRead(f)))));
+		}
+
+		/// <summary>Copia os saves para "Saves" na pasta de transferência do armazenamento interno.</summary>
+		public int ExportLocalSaves(out string destination)
+		{
+			progress("Exporting saves…", -1);
+			string source = Path.Combine(UserDir(context), "Celeste", "Saves");
+			string[] saves = Directory.Exists(source) ? Directory.GetFiles(source, "*.celeste") : Array.Empty<string>();
+			if (saves.Length == 0)
+				throw new InstallException("There are no saves to export yet.");
+			destination = Path.Combine(TransferDirs(context).FirstOrDefault()
+				?? throw new InstallException("No storage available to export to."), SavesFolder);
+			Directory.CreateDirectory(destination);
+			foreach (string save in saves)
+				File.Copy(save, Path.Combine(destination, Path.GetFileName(save)), overwrite: true);
+			return saves.Length;
+		}
+
+		#endregion
+
 		#region Importação
 
 		/// <summary>Pasta escolhida pelo usuário (ACTION_OPEN_DOCUMENT_TREE).</summary>
@@ -143,6 +296,11 @@ namespace CelesteAndroid
 			using var pfd = context.ContentResolver!.OpenFileDescriptor(zipUri, "r")
 				?? throw new InstallException("Couldn't open the file.");
 			using var stream = new FileStream(new SafeFileHandle(pfd.DetachFd(), ownsHandle: true), FileAccess.Read);
+			ImportZip(stream);
+		}
+
+		private void ImportZip(Stream stream)
+		{
 			using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
 
 			ZipArchiveEntry exe = zip.Entries
@@ -183,7 +341,15 @@ namespace CelesteAndroid
 			if (savesDir is Doc dir)
 				files = ListChildren(treeUri, dir.Id);
 			List<Doc> saves = files.Where(d => !d.IsDir && d.Name.EndsWith(".celeste", StringComparison.OrdinalIgnoreCase)).ToList();
-			if (saves.Count == 0)
+			return InstallSaves(saves.Select(save => (save.Name,
+				(Func<Stream>)(() => context.ContentResolver!.OpenInputStream(DocumentsContract.BuildDocumentUriUsingTree(treeUri, save.Id)!)!))));
+		}
+
+		/// <summary>Copia os saves (.celeste) para o jogo; os atuais vão para Backups/ antes de serem substituídos.</summary>
+		private int InstallSaves(IEnumerable<(string name, Func<Stream> open)> saves)
+		{
+			var list = saves.ToList();
+			if (list.Count == 0)
 				throw new InstallException("No .celeste save files in that folder.");
 
 			string target = Path.Combine(UserDir(context), "Celeste", "Saves");
@@ -193,13 +359,13 @@ namespace CelesteAndroid
 			foreach (string existing in Directory.GetFiles(target, "*.celeste"))
 				File.Copy(existing, Path.Combine(backup, Path.GetFileName(existing)), overwrite: true);
 
-			foreach (Doc save in saves)
+			foreach ((string name, Func<Stream> open) in list)
 			{
-				using Stream input = context.ContentResolver!.OpenInputStream(DocumentsContract.BuildDocumentUriUsingTree(treeUri, save.Id)!)!;
-				using FileStream output = File.Create(Path.Combine(target, save.Name));
+				using Stream input = open();
+				using FileStream output = File.Create(Path.Combine(target, name));
 				input.CopyTo(output);
 			}
-			return saves.Count;
+			return list.Count;
 		}
 
 		/// <summary>

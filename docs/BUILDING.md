@@ -64,6 +64,24 @@ scripts\build-release.ps1 -Personal -EmbedGame   # also bundles your game (~860 
 
 Signing: if `%USERPROFILE%\.celeste-android\keystore.env` exists it's used (`CELESTE_KEYSTORE`, `CELESTE_KEYSTORE_ALIAS`, `CELESTE_KEYSTORE_PASS`); otherwise the debug key is used. Keep the same key across builds, or Android won't let you update without uninstalling (which deletes saves).
 
+## 5b. 32-bit ARM devices (Google TV Streamer)
+
+Some Android TV devices run a 32-bit userspace and reject the arm64 APK (`INSTALL_FAILED_NO_MATCHING_ABIS`). Build the natives for `armeabi-v7a` (same CMake steps as arm64, `-DANDROID_ABI=armeabi-v7a`, output in `natives/android-arm/`), put the matching FMOD libs in `fmod/libs/android-arm/`, and publish with `-p:Arch=arm`:
+
+```bash
+dotnet publish src/Celeste.Android/Celeste.Android.csproj -c Release -p:Arch=arm -p:UseGameArt=false -o build/publish-arm
+```
+
+## 5c. Getting the game onto a TV
+
+TVs have no file picker, so **Import game files** reads the game (the FNA folder, or a `.zip` of it) from the app folder `Android/data/org.celesteandroid.celeste/files/`. Run this once over adb to also read the `Download` folder and USB drives:
+
+```bash
+adb shell appops set org.celesteandroid.celeste MANAGE_EXTERNAL_STORAGE allow
+```
+
+Saves use a `Saves` folder (or loose `.celeste` files) in the same places (**Import saves** / **Export saves**). Wait for a file-manager unzip to finish before importing.
+
 ## 6. Desktop test host (optional)
 
 `src/Celeste.Desktop` runs the exact same patched `Celeste.dll` on Windows x64. It's the fastest way to test patches:
