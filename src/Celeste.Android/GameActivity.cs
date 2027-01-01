@@ -72,7 +72,33 @@ namespace CelesteAndroid
 				}
 				return true;
 			}
+			// Teclado físico com setas: o Android o marca como D-pad, e o SDL manda a tecla para o
+			// joystick em vez do teclado. O jogo (e a tela de remapear teclas) só vê como tecla se for direto.
+			if (e != null && IsArrowKey(e.KeyCode) && IsPhysicalKeyboard(e))
+			{
+				if (e.Action == KeyEventActions.Down)
+				{
+					OnNativeKeyDown((int)e.KeyCode);
+				}
+				else if (e.Action == KeyEventActions.Up)
+				{
+					OnNativeKeyUp((int)e.KeyCode);
+				}
+				return true;
+			}
 			return base.DispatchKeyEvent(e);
+		}
+
+		private static bool IsArrowKey(Keycode code) =>
+			code is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight;
+
+		/// <summary>Teclado alfabético de verdade: não é o controle remoto da TV nem um gamepad.</summary>
+		private static bool IsPhysicalKeyboard(KeyEvent e)
+		{
+			InputDevice? device = e.Device;
+			return device != null && !device.IsVirtual
+				&& device.KeyboardType == InputKeyboardType.Alphabetic
+				&& (e.Source & InputSourceType.Gamepad) != InputSourceType.Gamepad;
 		}
 
 		private static bool IsKeyboardBack(KeyEvent e)
@@ -87,10 +113,7 @@ namespace CelesteAndroid
 			}
 			// Voltar vindo de um teclado alfabético de verdade (não a barra de navegação, que é
 			// um dispositivo virtual, nem o botão B de um controle).
-			InputDevice? device = e.Device;
-			return device != null && !device.IsVirtual
-				&& device.KeyboardType == InputKeyboardType.Alphabetic
-				&& (e.Source & InputSourceType.Gamepad) != InputSourceType.Gamepad;
+			return IsPhysicalKeyboard(e);
 		}
 
 		protected override void OnDestroy()
