@@ -31,6 +31,7 @@ namespace CelesteAndroid
 		LaunchMode = LaunchMode.SingleTop,
 		ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout
 			| ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation)]
+	[IntentFilter(new[] { Intent.ActionMain }, Categories = new[] { Intent.CategoryLeanbackLauncher })]
 	public partial class LauncherActivity : Activity
 	{
 		/// <summary>Ação do atalho "Settings": abre o launcher em vez do jogo.</summary>
@@ -170,6 +171,33 @@ namespace CelesteAndroid
 
 		#region Importação
 
+		private bool IsTv => DeviceKind.IsTelevision(this);
+
+		/// <summary>Escolhe o jogo: seletor de pastas; na TV (sem seletor), as pastas do app.</summary>
+		private void ChooseGame()
+		{
+			if (IsTv)
+				RunInstall(installer => installer.ImportLocalGame());
+			else
+				PickFolder();
+		}
+
+		private void ImportSavesAction()
+		{
+			if (IsTv)
+				RunJob(installer => $"Imported {installer.ImportLocalSaves()} save file(s)");
+			else
+				StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestSaves);
+		}
+
+		private void ExportSavesAction()
+		{
+			if (IsTv)
+				RunJob(installer => $"Exported {installer.ExportLocalSaves(out string destination)} save file(s) to {destination}");
+			else
+				StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestExportSaves);
+		}
+
 		private void PickFolder() => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree), RequestFolder);
 
 		private void PickZip()
@@ -265,6 +293,27 @@ namespace CelesteAndroid
 		}
 
 		#endregion
+
+		/// <summary>
+		/// Gamepad: A confirma e B volta, como no controle remoto (o Android só trata DPAD_CENTER/Enter
+		/// como confirmação e não trata o B).
+		/// </summary>
+		public override bool DispatchKeyEvent(KeyEvent? e)
+		{
+			if (e == null)
+				return base.DispatchKeyEvent(e);
+			if (e.KeyCode == Keycode.ButtonA)
+			{
+				return base.DispatchKeyEvent(new KeyEvent(e.DownTime, e.EventTime, e.Action, Keycode.DpadCenter, e.RepeatCount));
+			}
+			if (e.KeyCode == Keycode.ButtonB)
+			{
+				if (e.Action == KeyEventActions.Up)
+					OnBackPressed();
+				return true;
+			}
+			return base.DispatchKeyEvent(e);
+		}
 
 		private void HideSystemBars()
 		{

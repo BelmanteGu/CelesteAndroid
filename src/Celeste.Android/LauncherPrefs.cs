@@ -33,19 +33,24 @@ namespace CelesteAndroid
 		private static ISharedPreferences Get(Context context) =>
 			context.GetSharedPreferences(FileName, FileCreationMode.Private)!;
 
-		public static string? Driver(Context context) => Get(context).GetString(DriverKey, "");
+		/// <summary>Na TV o padrão é OpenGL ES: o Vulkan do PowerVR do Google TV Streamer corrompe os sprites.</summary>
+		public static string? Driver(Context context) =>
+			Get(context).GetString(DriverKey, DeviceKind.IsTelevision(context) ? "OpenGL" : "");
 
 		public static void SetDriver(Context context, string driver) =>
 			Get(context).Edit()!.PutString(DriverKey, driver)!.Apply();
 
 		/// <summary>Os controles de toque vêm ligados: sem eles o jogo não tem como ser jogado
-		/// no celular sem um controle conectado.</summary>
-		public static bool TouchControls(Context context) => Get(context).GetString(TouchKey, "1") != "0";
+		/// no celular sem um controle conectado. Na TV ficam sempre desligados.</summary>
+		public static bool TouchControls(Context context) =>
+			!DeviceKind.IsTelevision(context) && Get(context).GetString(TouchKey, "1") != "0";
 
 		public static void SetTouchControls(Context context, bool enabled) =>
 			Get(context).Edit()!.PutString(TouchKey, enabled ? "1" : "0")!.Apply();
 
-		public static bool DirectStart(Context context) => Get(context).GetString(DirectStartKey, "0") == "1";
+		/// <summary>Na TV fica sempre desligado: sem o atalho de toque longo, não haveria como voltar às configurações.</summary>
+		public static bool DirectStart(Context context) =>
+			!DeviceKind.IsTelevision(context) && Get(context).GetString(DirectStartKey, "0") == "1";
 
 		public static void SetDirectStart(Context context, bool enabled) =>
 			Get(context).Edit()!.PutString(DirectStartKey, enabled ? "1" : "0")!.Apply();
