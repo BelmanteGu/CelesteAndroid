@@ -8,7 +8,12 @@
 		<ApplicationTitle>Celeste</ApplicationTitle>
 		<ApplicationVersion>4</ApplicationVersion>
 		<ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
-		<RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+		<!-- -p:Arch=arm builds the 32-bit ARM (armeabi-v7a) APK for devices with a 32-bit-only userspace,
+		     such as the Google TV Streamer. The default is arm64. -->
+		<Arch Condition="'$(Arch)' == ''">arm64</Arch>
+		<AndroidAbi Condition="'$(Arch)' == 'arm'">armeabi-v7a</AndroidAbi>
+		<AndroidAbi Condition="'$(Arch)' != 'arm'">arm64-v8a</AndroidAbi>
+		<RuntimeIdentifiers>android-$(Arch)</RuntimeIdentifiers>
 		<!-- APK instalável via adb install mesmo em Debug (sem Fast Deployment). -->
 		<EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
 		<AndroidPackageFormat>apk</AndroidPackageFormat>
@@ -41,10 +46,10 @@
 		<!-- Java do SDL3 (SDLActivity etc.), compilado no APK e com bindings C# para subclassificar. -->
 		<AndroidJavaSource Include="$(RepoRoot)external/SDL/android-project/app/src/main/java/org/libsdl/app/*.java" Bind="true" />
 		<TransformFile Include="Transforms/Metadata.xml" />
-		<AndroidNativeLibrary Include="$(RepoRoot)natives/android-arm64/*.so" Abi="arm64-v8a" />
+		<AndroidNativeLibrary Include="$(RepoRoot)natives/android-$(Arch)/*.so" Abi="$(AndroidAbi)" />
 		<!-- FMOD 1.10.14 (mesma versão dos .bank do jogo). Proprietário: fica fora do git. -->
-		<AndroidNativeLibrary Include="$(RepoRoot)fmod/libs/android-arm64/*.so" Abi="arm64-v8a" />
-		<AndroidLibrary Include="$(RepoRoot)fmod/libs/android-arm64/fmod.jar" Bind="true" />
+		<AndroidNativeLibrary Include="$(RepoRoot)fmod/libs/android-$(Arch)/*.so" Abi="$(AndroidAbi)" />
+		<AndroidLibrary Include="$(RepoRoot)fmod/libs/android-$(Arch)/fmod.jar" Bind="true" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(HasGameIcon)' == 'true'">
 		<AndroidResource Include="$(GameArtDir)icon/res/**/*" Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" />
@@ -80,10 +85,10 @@
 	<!-- Falha cedo, com mensagem clara, quando falta um arquivo de entrada: os globs abaixo não
 	     reclamam de diretório vazio (o erro só apareceria no aparelho, ou numa APK sem o jogo). -->
 	<Target Name="_CheckInputs" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
-		<Error Condition="!Exists('$(RepoRoot)natives/android-arm64/libSDL3.so') or !Exists('$(RepoRoot)natives/android-arm64/libFNA3D.so') or !Exists('$(RepoRoot)natives/android-arm64/libFAudio.so')"
-			Text="Android native libraries are missing from $(RepoRoot)natives/android-arm64. Build them with scripts/build-natives-android.ps1." />
-		<Error Condition="!Exists('$(RepoRoot)fmod/libs/android-arm64/libfmod.so') or !Exists('$(RepoRoot)fmod/libs/android-arm64/libfmodstudio.so') or !Exists('$(RepoRoot)fmod/libs/android-arm64/fmod.jar')"
-			Text="FMOD for Android is missing from $(RepoRoot)fmod/libs/android-arm64 (see docs/BUILDING.md)." />
+		<Error Condition="!Exists('$(RepoRoot)natives/android-$(Arch)/libSDL3.so') or !Exists('$(RepoRoot)natives/android-$(Arch)/libFNA3D.so') or !Exists('$(RepoRoot)natives/android-$(Arch)/libFAudio.so')"
+			Text="Android native libraries are missing from $(RepoRoot)natives/android-$(Arch). Build them with scripts/build-natives-android.ps1." />
+		<Error Condition="!Exists('$(RepoRoot)fmod/libs/android-$(Arch)/libfmod.so') or !Exists('$(RepoRoot)fmod/libs/android-$(Arch)/libfmodstudio.so') or !Exists('$(RepoRoot)fmod/libs/android-$(Arch)/fmod.jar')"
+			Text="FMOD for Android is missing from $(RepoRoot)fmod/libs/android-$(Arch) (see docs/BUILDING.md)." />
 		<Error Condition="'$(EmbedGame)' == 'true' and !Exists('$(CelesteGameDir)Celeste.exe')"
 			Text="-EmbedGame needs Celeste.exe; CelesteGameDir is '$(CelesteGameDir)' (see docs/BUILDING.md)." />
 		<Error Condition="'$(EmbedGame)' == 'true' and !Exists('$(CelesteGameDir)Content')"
