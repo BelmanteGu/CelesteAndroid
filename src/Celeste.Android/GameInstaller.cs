@@ -504,7 +504,10 @@ namespace CelesteAndroid
 
 		#region SAF / assets
 
-		private readonly record struct Doc(string Id, string Name, bool IsDir, long Size);
+		// Classe (não struct): os usos com "Doc? x = ...FirstOrDefault(...); if (x is Doc d)" dependem
+		// de FirstOrDefault devolver null quando não encontra; um struct vira default(Doc) e o "is Doc"
+		// continua verdadeiro, com d.Id nulo (o URI virava ".../document/null" e o provider falhava).
+		private sealed record Doc(string Id, string Name, bool IsDir, long Size);
 
 		private List<Doc> ListChildren(Uri treeUri, string parentId)
 		{
