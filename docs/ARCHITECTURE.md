@@ -62,9 +62,16 @@ The host (the Android activity or `Celeste.Desktop`) has to tell the game where 
 | `ErrorLog.Open()` launches the log with `Process.Start` | Replaced with a no-op (the log is still written) |
 | 19.5:9 screens show black pillarbox bars | `Engine.RenderCore` replaced: draws `background.png` (blurred, darkened key art) full-screen, then fills the 16:9 game viewport with the clear color and renders the scene as usual |
 | No controller (phone only) | The same `Engine.RenderCore` patch also draws and updates the on-screen controls, and `TouchControls` turns touches into keyboard events. FNA's `TouchPanel` is not involved (see [Touch controls](#touch-controls)) |
+| A second controller is ignored (Celeste binds all controls to one player index; a controller connected or reconnected in-game lands in another FNA slot) | `MInput.GamePadData` replaced (`Monocle/patch_MInput.cs`): every slot holds the merged state of all connected gamepads (see [Controllers](#controllers)) |
 | `Celeste.exe` is flagged 32-bit (`32BITREQUIRED`) | The patcher clears the flag (ILOnly, AnyCPU) |
 
 `BinaryFormatter` (removed from modern .NET) appears in `Monocle.SaveLoad`, but nothing calls it.
+
+## Controllers
+
+FNA opens each controller in a free player slot (0..3) and handles hot-plug through SDL's `GAMEPAD_ADDED`/`GAMEPAD_REMOVED` events (on Android, SDL polls the input devices every 3 s, so a controller connected mid-game can take up to that long to appear). Vanilla Celeste has one player and binds every control to a single player index (`Input.Gamepad`, 0), so a second controller connected or reconnected while playing ended up in another slot and was ignored.
+
+`Monocle/patch_MInput.cs` replaces `MInput.GamePadData.Update` (plus `UpdateNull`, `Rumble` and `StopRumble`) so every slot holds the combined state of all connected gamepads: buttons and D-pad OR together, the most deflected stick side and the most pressed trigger win, and the previous state is combined the same way, so `Pressed`/`Released` stay correct (releasing a button on one controller while another still holds it does not count as a release). Bindings, menus, the reconnect prompt, button remapping and rumble all read `MInput.GamePads[i]`, so they work with any connected controller without changes. Rumble is sent to all slots (FNA ignores empty ones). The helper type (`CelesteAndroid.GamepadMerge`) is new code; the patch only replaces existing methods, matched by name and signature.
 
 ## Touch controls
 

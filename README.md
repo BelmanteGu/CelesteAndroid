@@ -60,7 +60,7 @@ More in [docs/WIDESCREEN.md](docs/WIDESCREEN.md).
 | **Device** | Android 8.0+ (API 26), **ARM64** (arm64-v8a) |
 | **Storage** | ~1.2 GB free (the game's `Content` folder is ~1.1 GB) |
 | **Game** | **Celeste for PC, FNA build**, version 1.4.0.0 |
-| **Input** | On-screen touch controls, or a controller (Bluetooth/USB), or a keyboard |
+| **Input** | On-screen touch controls, or a controller (Bluetooth/USB — two or more controllers control together), or a keyboard |
 
 ### Which version of Celeste?
 
